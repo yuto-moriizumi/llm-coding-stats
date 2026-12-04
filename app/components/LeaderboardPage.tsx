@@ -5,7 +5,7 @@ import { fetchEndpointMap, fetchPricingMap, fetchThroughputMap } from "../lib/op
 
 interface LeaderboardPageProps {
   models: readonly LLMModelDefinition[];
-  activeView: "code" | "chat";
+  activeView: "code" | "chat" | "agent-code" | "agent-chat";
   title: string;
   description: string;
   sourceLabel: string;
@@ -58,7 +58,7 @@ export default async function LeaderboardPage({
               </span>
             </p>
           </div>
-          <nav aria-label="Leaderboard view" className="flex rounded-lg border border-white/10 bg-[#0e0e0e] p-1 text-sm">
+          <nav aria-label="Leaderboard view" className="flex flex-wrap rounded-lg border border-white/10 bg-[#0e0e0e] p-1 text-sm">
             <Link
               href="/"
               aria-current={activeView === "code" ? "page" : undefined}
@@ -72,6 +72,20 @@ export default async function LeaderboardPage({
               className={`rounded-md px-3 py-1.5 transition-colors ${activeView === "chat" ? "bg-blue-500/20 text-blue-300" : "text-gray-500 hover:text-gray-200"}`}
             >
               Chat
+            </Link>
+            <Link
+              href="/agent/code"
+              aria-current={activeView === "agent-code" ? "page" : undefined}
+              className={`rounded-md px-3 py-1.5 transition-colors ${activeView === "agent-code" ? "bg-blue-500/20 text-blue-300" : "text-gray-500 hover:text-gray-200"}`}
+            >
+              Agent Code
+            </Link>
+            <Link
+              href="/agent/chat"
+              aria-current={activeView === "agent-chat" ? "page" : undefined}
+              className={`rounded-md px-3 py-1.5 transition-colors ${activeView === "agent-chat" ? "bg-blue-500/20 text-blue-300" : "text-gray-500 hover:text-gray-200"}`}
+            >
+              Agent Chat
             </Link>
           </nav>
         </div>
