@@ -1,13 +1,13 @@
 ---
 name: update-arena-code-data
-description: Fetch current Arena Code/WebDev and Text/Chat leaderboard data from arena.ai and update both llm-coding-stats registries by default. Use when asked to refresh, sync, compare, or validate Arena scores; limit to one registry only when the user specifies Code or Chat.
+description: Fetch current Arena Code/WebDev and Text/Chat leaderboard data from arena.ai and update both llm-coding-stats registries by default. Use when asked to refresh, sync, compare, or validate Arena scores; limit to one registry only when the user specifies Code or Chat. The Agent Code and Agent Chat boards are opt-in (Hugging Face mirror); run them only when the user names them.
 ---
 
 # Update Arena Code and Chat Data
 
 Fetch and update leaderboard scores with the bundled deterministic script. Do not copy scores manually from rendered page text.
 
-Code and Chat use the same update behavior: update existing scores, add newly ranked models after identity/price validation, and autonomously repair incorrect mappings. Only the Arena source and destination registry differ.
+Code and Chat use the same update behavior: update existing scores, add newly ranked models after identity/price validation, and autonomously repair incorrect mappings. Only the Arena source and destination registry differ. The agent boards (`agent-code`, `agent-chat`) follow the same repair loop but have their own source and bootstrap rules; see "Agent leaderboards" below.
 
 An invocation without a leaderboard selection (including `$update-arena-code-data` alone) targets **both Code and Chat**. Limit the workflow to one leaderboard only when the user explicitly selects it by name, source URL, or registry path. Run the workflow separately for each selected leaderboard, always passing `--leaderboard code` or `--leaderboard chat`. The helper's legacy no-flag Code default is not the skill's default scope. Never copy Code scores into Chat or report overall completion when only one of the two selected leaderboards has been checked.
 
@@ -68,9 +68,36 @@ Escalate only after the catalog, candidate model pages, and relevant official so
 
 9. For each selected leaderboard, report the date/vote cutoff when available, parsed row count, matched count, changed count, added models and verified mappings, unmatched repository models, chart visibility counts/blockers, and verification results. If either leaderboard remains unresolved, report partial completion and its exact outstanding findings. Distinguish catalog validation from actual browser verification.
 
+## Agent leaderboards (Hugging Face source)
+
+`agent-code` and `agent-chat` cover Arena's agent boards. They are opt-in: run them only when the user names them, and never fold them into the default Code/Chat scope.
+
+- `agent-code` → `app/data/agent-code-models.ts` (exports `AGENT_CODE_MODELS` and `AGENT_CODE_SNAPSHOT_DATE`; header `Agent Coding Index snapshot`).
+- `agent-chat` → `app/data/agent-chat-models.ts` (exports `AGENT_CHAT_MODELS` and `AGENT_CHAT_SNAPSHOT_DATE`; header `Agent Chat Index snapshot`).
+- Reference pages are `https://arena.ai/leaderboard/agent/code` and `https://arena.ai/leaderboard/agent/chat`. Do not fetch them: arena.ai blocks automated access and its terms forbid scraping.
+- Data source: the Hugging Face dataset `lmarena-ai/leaderboard-dataset` (config `agent_capability`, split `latest`), read through `https://datasets-server.huggingface.co/filter`, filtered to `category` `code` or `chat`, and paged 100 rows at a time until `num_rows_total` is reached.
+- License and attribution: the dataset is CC-BY-4.0. Keep attribution when republishing the scores, for example: "Agent leaderboard scores © Arena (lmarena-ai), via the lmarena-ai/leaderboard-dataset Hugging Face dataset, CC-BY-4.0. Filtered and mapped for this app."
+- Field mapping: `model_name` → repository name (the usual slug derivation, plus the alias map); `organization` → provider through `ORGANIZATION_METADATA`, which includes lowercase Hugging Face IDs (`zai` → `zhipu`; unknown → `other`); `index_score` → `arenaScore` (rounded; duplicate names keep the highest score); `leaderboard_publish_date` → snapshot date (every category row must share one date).
+- Gates: at least 20 category rows after deduplication; a complete payload (rows present equal `num_rows_total`); every row has a finite `index_score`.
+- Bootstrap: when the registry is missing or has no parseable entries, `--write` generates it with the import, the snapshot comment, the sorted entries, and the snapshot-date export. Code and Chat never bootstrap, so a missing Code/Chat registry remains an error.
+- Listing for new entries: the reviewed `references/openrouter-pending.json` is authoritative and keeps the name pending even when registry evidence has a slug. Otherwise, reviewed `references/openrouter-slugs.json` entries and registry matches from `app/data/llm-models.ts` and `app/data/chat-models.ts` (matched by `comparisonKey()`) must agree, and disagreement becomes pending. With no evidence, namespace inference is used. Registry matches supply slugs only: a source `deprecated` flag (retired from that board; unrelated to OpenRouter listing status) is never copied. Every slug must pass the live catalog/price gate. A slug that fails is never written; the entry is written as `openrouterStatus: "pending"` without a slug and reported as a finding rather than blocking the run.
+- Refresh: scores and the snapshot comment/date update in place. Existing listings are not re-resolved automatically, so a pending entry stays pending until it is repaired on evidence: edit that entry's `openrouterSlug` or status directly, or, when many listings change, move the registry aside so bootstrap regenerates it and review the diff (only listing transitions may appear; scores, names, and order must not change). Models that leave the board are kept and reported as unmatched, as in Code/Chat. The final visibility gate still blocks an existing listed entry that no longer validates.
+- Offline input: `--hf-json <path>` takes a saved datasets-server filter response that includes every page. `--html`, `--url`, and `--deprecated-models` do not apply to agent boards, and new agent entries are never deprecated.
+
+Commands:
+
+```bash
+node <skill-dir>/scripts/update-arena-code-data.mjs --repo <repo-root> --leaderboard agent-code
+node <skill-dir>/scripts/update-arena-code-data.mjs --repo <repo-root> --leaderboard agent-chat
+node <skill-dir>/scripts/update-arena-code-data.mjs --repo <repo-root> --leaderboard agent-code --write
+node <skill-dir>/scripts/update-arena-code-data.mjs --repo <repo-root> --leaderboard agent-chat --write
+```
+
+Resolve pending or blocked agent findings with the same repair loop as Code/Chat: record verified mappings in `references/openrouter-slugs.json` or pending names in `references/openrouter-pending.json`. Never write a guessed slug.
+
 ## Safety rules
 
-- For offline tests, supply both `--html <path>` and `--openrouter-json <path>` (a saved `/api/v1/models` response). `--html` alone still queries live OpenRouter. Offline results are not evidence of current production availability; use live validation before shipping.
+- For offline tests, supply both `--html <path>` and `--openrouter-json <path>` (a saved `/api/v1/models` response). `--html` alone still queries live OpenRouter. Offline results are not evidence of current production availability; use live validation before shipping. For agent boards, supply `--hf-json <path>` and `--openrouter-json <path>`.
 - Keep dry run as the default. Use `--write` only when the user requested data changes.
 - Round Arena's floating rating to the nearest displayed integer.
 - Keep duplicate display names at their highest rating, matching the repository's prior extractor behavior.
@@ -79,11 +106,13 @@ Escalate only after the catalog, candidate model pages, and relevant official so
 - Never infer `deprecated: true` for a new model.
 - Use `openrouterStatus: "pending"`, not `deprecated`, for active models without a verified OpenRouter listing. Keep the pending names in `references/openrouter-pending.json` and omit their `openrouterSlug`.
 - Stop without writing if the target registry cannot be parsed or if the fetched page lacks credible leaderboard data.
+- Agent boards never scrape arena.ai. Their rows come from the CC-BY-4.0 Hugging Face mirror, and their registries hold only that category's models.
+- Agent entries are never deprecated. A listing that fails validation becomes `openrouterStatus: "pending"` with no slug, never a guessed slug.
 
 ## Resources
 
-- `scripts/update-arena-code-data.mjs`: select Code or Chat, fetch, parse, compare, and update scores atomically with Node.js 18 or newer.
+- `scripts/update-arena-code-data.mjs`: select Code, Chat, or an agent board (`agent-code`, `agent-chat`), fetch, parse, compare, and update scores atomically with Node.js 18 or newer. Agent boards bootstrap missing registries and accept `--hf-json` for offline input.
 - `references/model-aliases.json`: explicit Arena-name-to-repository-name compatibility mappings.
 - `references/openrouter-slugs.json`: reviewed Arena-name-to-OpenRouter-ID exceptions for new entries; separate from model-name aliases.
 - `references/openrouter-pending.json`: reviewed Arena display names for active models awaiting a verified OpenRouter listing.
-- `scripts/update-arena-code-data.test.mjs`: offline CLI regression tests; run with `node --test <skill-dir>/scripts/update-arena-code-data.test.mjs` after changing the updater.
+- `scripts/update-arena-code-data.test.mjs`: offline CLI regression tests; run with `node --test <skill-dir>/scripts/update-arena-code-data.test.mjs` after changing the updater. It covers Code, Chat, and both agent boards. Paging is tested against a local server through the test-only `ARENA_UPDATER_HF_FILTER_URL` override; never set it for a real refresh.

@@ -1,49 +1,82 @@
 #!/usr/bin/env node
 
-import { readFile, rename, unlink, writeFile } from "node:fs/promises";
-import { dirname, resolve } from "node:path";
+import { readFile, rename, mkdir, unlink, writeFile } from "node:fs/promises";
+import { basename, dirname, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import { randomUUID } from "node:crypto";
 
+// Code and Chat are read from Arena's HTML leaderboard pages. Agent boards read Arena's CC-BY-4.0
+// Hugging Face mirror (lmarena-ai/leaderboard-dataset) because arena.ai blocks automated access and
+// its terms forbid scraping. The agent arena.ai URLs below are reference links only; never fetch them.
 const LEADERBOARDS = {
   code: {
     // The aggregate /leaderboard/code view currently renders an empty shell; WebDev is its data source.
     url: "https://arena.ai/leaderboard/code/webdev",
     target: "app/data/llm-models.ts",
+    source: "arena-html",
   },
   chat: {
     url: "https://arena.ai/leaderboard/text",
     target: "app/data/chat-models.ts",
+    source: "arena-html",
+    snapshot: { label: "Text Arena Overall snapshot" },
+  },
+  "agent-code": {
+    url: "https://arena.ai/leaderboard/agent/code",
+    target: "app/data/agent-code-models.ts",
+    source: "huggingface",
+    category: "code",
+    // Missing or entry-less registries are generated; Code and Chat never bootstrap.
+    bootstrap: true,
+    exportName: "AGENT_CODE_MODELS",
+    snapshot: { label: "Agent Coding Index snapshot", dateExport: "AGENT_CODE_SNAPSHOT_DATE" },
+    reuseRegistries: ["app/data/llm-models.ts", "app/data/chat-models.ts"],
+  },
+  "agent-chat": {
+    url: "https://arena.ai/leaderboard/agent/chat",
+    target: "app/data/agent-chat-models.ts",
+    source: "huggingface",
+    category: "chat",
+    bootstrap: true,
+    exportName: "AGENT_CHAT_MODELS",
+    snapshot: { label: "Agent Chat Index snapshot", dateExport: "AGENT_CHAT_SNAPSHOT_DATE" },
+    reuseRegistries: ["app/data/llm-models.ts", "app/data/chat-models.ts"],
   },
 };
 const MIN_CREDIBLE_ROWS = 20;
+const HF_FILTER_URL = "https://datasets-server.huggingface.co/filter";
+const HF_DATASET = { dataset: "lmarena-ai/leaderboard-dataset", config: "agent_capability", split: "latest" };
+const HF_PAGE_LENGTH = 100;
+const HF_MAX_ROWS = 1_000;
 const SKILL_DIR = resolve(dirname(fileURLToPath(import.meta.url)), "..");
 const LEADERBOARD_ROW = /\\"rank\\":(?<rank>\d+),\\"rankUpper\\":(?:\d+|null),\\"rankLower\\":(?:\d+|null),\\"modelKey\\":\\"(?<key>.*?)\\",\\"modelDisplayName\\":\\"(?<name>.*?)\\",\\"rating\\":(?<rating>\d+(?:\.\d+)?)[^}]*?\\"modelOrganization\\":\\"(?<organization>.*?)\\"/g;
 const MODEL_ENTRY = /(?<prefix>\{\s*name:\s*"(?<name>(?:\\.|[^"\\])*)"[^\n{}]*?arenaScore:\s*)(?<score>\d+)(?<suffix>[^\n{}]*\})/g;
 const VOTE_CUTOFF = /\\"voteCutoffISOString\\":\\"([^"\\]+)\\"/;
 const TOTAL_VOTES = /\\"totalVotes\\":(\d+)/;
+const ISO_DATE = /^\d{4}-\d{2}-\d{2}$/;
 
 function usage() {
   return `Usage: node update-arena-code-data.mjs [options]
 
 Options:
   --repo <path>       Repository root (default: current directory)
-  --leaderboard <key> Leaderboard to update: code or chat (default: code)
-  --url <url>         Override the selected Arena leaderboard URL
-  --html <path>       Read saved HTML instead of fetching
-  --target <path>     Registry file (default: app/data/llm-models.ts)
+  --leaderboard <key> Leaderboard to update: code, chat, agent-code, or agent-chat (default: code)
+  --url <url>         Override the Arena HTML leaderboard URL (code/chat only)
+  --html <path>       Read saved Arena HTML instead of fetching (code/chat only)
+  --hf-json <path>    Read a saved Hugging Face datasets-server filter response instead of fetching (agent-code/agent-chat only)
+  --target <path>     Registry file (default: the selected leaderboard's registry)
   --aliases <path>    JSON alias map
   --openrouter-json <path>  Saved OpenRouter /api/v1/models response (offline)
   --slug-overrides <path>  Reviewed Arena-name-to-OpenRouter-ID JSON map
   --openrouter-pending <path>  Reviewed Arena names awaiting an OpenRouter listing
-  --deprecated-models <path>  Explicitly authorized deprecated additions (JSON name array)
+  --deprecated-models <path>  Explicitly authorized deprecated additions (JSON name array; code/chat only)
   --write             Apply changes; otherwise perform a dry run
   --help              Show this help`;
 }
 
 function parseArgs(argv) {
-  const options = { repo: process.cwd(), leaderboard: "code", url: undefined, html: undefined, target: undefined, aliases: resolve(SKILL_DIR, "references/model-aliases.json"), slugOverrides: resolve(SKILL_DIR, "references/openrouter-slugs.json"), openrouterPending: resolve(SKILL_DIR, "references/openrouter-pending.json"), write: false };
-  const valueOptions = new Map([["--repo", "repo"], ["--leaderboard", "leaderboard"], ["--url", "url"], ["--html", "html"], ["--target", "target"], ["--aliases", "aliases"], ["--openrouter-json", "openrouterJson"], ["--slug-overrides", "slugOverrides"], ["--openrouter-pending", "openrouterPending"], ["--deprecated-models", "deprecatedModels"]]);
+  const options = { repo: process.cwd(), leaderboard: "code", url: undefined, html: undefined, hfJson: undefined, target: undefined, aliases: resolve(SKILL_DIR, "references/model-aliases.json"), slugOverrides: resolve(SKILL_DIR, "references/openrouter-slugs.json"), openrouterPending: resolve(SKILL_DIR, "references/openrouter-pending.json"), write: false };
+  const valueOptions = new Map([["--repo", "repo"], ["--leaderboard", "leaderboard"], ["--url", "url"], ["--html", "html"], ["--hf-json", "hfJson"], ["--target", "target"], ["--aliases", "aliases"], ["--openrouter-json", "openrouterJson"], ["--slug-overrides", "slugOverrides"], ["--openrouter-pending", "openrouterPending"], ["--deprecated-models", "deprecatedModels"]]);
   for (let index = 0; index < argv.length; index += 1) {
     const argument = argv[index];
     if (argument === "--help") { console.log(usage()); process.exit(0); }
@@ -55,7 +88,15 @@ function parseArgs(argv) {
     options[key] = value;
     index += 1;
   }
-  if (!(options.leaderboard in LEADERBOARDS)) throw new Error(`Invalid leaderboard: ${options.leaderboard}. Expected code or chat.`);
+  if (!Object.hasOwn(LEADERBOARDS, options.leaderboard)) throw new Error(`Invalid leaderboard: ${options.leaderboard}. Expected one of: ${Object.keys(LEADERBOARDS).join(", ")}.`);
+  const board = LEADERBOARDS[options.leaderboard];
+  if (board.source === "huggingface") {
+    if (options.html) throw new Error(`--html applies only to code and chat; ${options.leaderboard} reads the Hugging Face mirror (use --hf-json for saved input).`);
+    if (options.url) throw new Error(`--url applies only to code and chat; ${options.leaderboard} reads the Hugging Face mirror.`);
+    if (options.deprecatedModels) throw new Error(`--deprecated-models does not apply to ${options.leaderboard}; agent entries are never deprecated.`);
+  } else if (options.hfJson) {
+    throw new Error(`--hf-json applies only to agent-code and agent-chat; ${options.leaderboard} reads Arena HTML (use --html).`);
+  }
   return options;
 }
 
@@ -98,6 +139,16 @@ async function fetchHtml(url) {
   } finally { clearTimeout(timeout); }
 }
 
+async function fetchJson(url) {
+  const controller = new AbortController();
+  const timeout = setTimeout(() => controller.abort(), 30_000);
+  try {
+    const response = await fetch(url, { headers: { accept: "application/json", "user-agent": "Mozilla/5.0 (compatible; Codex Arena data updater)" }, redirect: "follow", signal: controller.signal });
+    if (!response.ok) throw new Error(`Hugging Face datasets server returned HTTP ${response.status}`);
+    return await response.json();
+  } finally { clearTimeout(timeout); }
+}
+
 function parseLeaderboard(source) {
   const models = new Map();
   for (const match of source.matchAll(LEADERBOARD_ROW)) {
@@ -110,6 +161,7 @@ function parseLeaderboard(source) {
   return models;
 }
 
+// Hugging Face agent rows carry lowercase organization IDs (e.g. "zai", "thinky"); Arena HTML uses display names.
 const ORGANIZATION_METADATA = new Map([
   ["Alibaba", { provider: "alibaba", slugPrefix: "qwen" }],
   ["Anthropic", { provider: "anthropic", slugPrefix: "anthropic" }],
@@ -146,15 +198,42 @@ const ORGANIZATION_METADATA = new Map([
   ["Meituan", { provider: "other", slugPrefix: "meituan" }],
   ["Ant Group", { provider: "other", slugPrefix: "inclusionai" }],
   ["Thinky", { provider: "other", slugPrefix: "thinkingmachines" }],
+  ["anthropic", { provider: "anthropic", slugPrefix: "anthropic" }],
+  ["openai", { provider: "openai", slugPrefix: "openai" }],
+  ["google", { provider: "google", slugPrefix: "google" }],
+  ["meta", { provider: "meta", slugPrefix: "meta-llama" }],
+  ["alibaba", { provider: "alibaba", slugPrefix: "qwen" }],
+  ["mistral", { provider: "mistral", slugPrefix: "mistralai" }],
+  ["deepseek", { provider: "deepseek", slugPrefix: "deepseek" }],
+  ["minimax", { provider: "minimax", slugPrefix: "minimax" }],
+  ["xiaomi", { provider: "xiaomi", slugPrefix: "xiaomi" }],
+  ["tencent", { provider: "tencent", slugPrefix: "tencent" }],
+  ["moonshot", { provider: "moonshot", slugPrefix: "moonshotai" }],
+  ["xai", { provider: "xai", slugPrefix: "x-ai" }],
+  ["zai", { provider: "zhipu", slugPrefix: "z-ai" }],
+  ["amazon", { provider: "other", slugPrefix: "amazon" }],
+  ["nvidia", { provider: "other", slugPrefix: "nvidia" }],
+  ["upstage", { provider: "other", slugPrefix: "upstage" }],
+  ["stepfun", { provider: "other", slugPrefix: "stepfun" }],
+  ["thinky", { provider: "other", slugPrefix: "thinkingmachines" }],
+  ["reflection", { provider: "other", slugPrefix: "reflection" }],
 ]);
 
-function inferredMetadata(model, slugOverrides, name) {
+function organizationMetadata(model) {
   const known = ORGANIZATION_METADATA.get(model.organization);
-  const provider = known?.provider ?? "other";
-  const slugPrefix = known?.slugPrefix ?? "other";
+  return { provider: known?.provider ?? "other", slugPrefix: known?.slugPrefix ?? "other" };
+}
+
+// Namespace rules produce candidate slugs only; callers must validate them against the live catalog.
+function namespaceSlug(model, name) {
+  const { provider, slugPrefix } = organizationMetadata(model);
   let slugName = name;
   if (provider === "google" && /^gemini-/.test(slugName)) slugName = slugName.replace(/-(?:high|medium|low)$/, "");
-  return { provider, openrouterSlug: slugOverrides[model.name] ?? `${slugPrefix}/${slugName}` };
+  return `${slugPrefix}/${slugName}`;
+}
+
+function inferredMetadata(model, slugOverrides, name) {
+  return { provider: organizationMetadata(model).provider, openrouterSlug: slugOverrides[model.name] ?? namespaceSlug(model, name) };
 }
 
 async function loadAliases(path) {
@@ -163,10 +242,22 @@ async function loadAliases(path) {
   return data;
 }
 
+function parseRegistryEntries(source) {
+  return [...source.matchAll(MODEL_ENTRY)].map((match) => {
+    const slug = match[0].match(/\bopenrouterSlug:\s*"((?:\\.|[^"\\])*)"/);
+    return {
+      name: decodeJsonString(match.groups.name),
+      score: Number(match.groups.score),
+      deprecated: /\bdeprecated:\s*true\b/.test(match[0]),
+      pending: /\bopenrouterStatus:\s*"pending"/.test(match[0]),
+      slug: slug ? decodeJsonString(slug[1]) : undefined,
+    };
+  });
+}
+
 function parseRegistry(source) {
   const registry = new Map();
-  for (const match of source.matchAll(MODEL_ENTRY)) registry.set(decodeJsonString(match.groups.name), Number(match.groups.score));
-  if (registry.size === 0) throw new Error("No model entries with name and arenaScore were found in the target registry");
+  for (const entry of parseRegistryEntries(source)) registry.set(entry.name, entry.score);
   return registry;
 }
 
@@ -183,7 +274,9 @@ function updateSource(source, scores) {
   return { updated, changes };
 }
 
-function addModels(source, additions, aliases, slugOverrides, pendingOpenRouterModels, deprecatedModels) {
+// Each resolver returns { provider, openrouterSlug } or { provider, openrouterStatus: "pending" },
+// with optional listingSource/note (agent boards) and deprecated (Code/Chat explicit list).
+function addModels(source, additions, aliases, resolveListing) {
   let updated = source;
   const added = [];
   const addedNames = new Set();
@@ -191,19 +284,15 @@ function addModels(source, additions, aliases, slugOverrides, pendingOpenRouterM
     const name = aliases[model.name] ?? repositoryName(model.name);
     if (addedNames.has(name)) throw new Error(`Multiple Arena models resolve to new repository model ${JSON.stringify(name)}`);
     addedNames.add(name);
-    const pendingOpenRouter = pendingOpenRouterModels.has(model.name);
-    if (pendingOpenRouter && slugOverrides[model.name]) throw new Error(`${model.name} cannot be both OpenRouter-pending and have a reviewed slug override`);
-    const { provider, openrouterSlug } = inferredMetadata(model, slugOverrides, name);
-    const deprecated = deprecatedModels.has(name);
-    if (pendingOpenRouter && deprecated) throw new Error(`${model.name} cannot be both OpenRouter-pending and deprecated`);
-    const openrouterFields = pendingOpenRouter ? ' openrouterStatus: "pending"' : ` openrouterSlug: ${JSON.stringify(openrouterSlug)}`;
+    const { provider, openrouterSlug, openrouterStatus, deprecated = false, listingSource, note } = resolveListing(model, name);
+    const openrouterFields = openrouterStatus === "pending" ? ' openrouterStatus: "pending"' : ` openrouterSlug: ${JSON.stringify(openrouterSlug)}`;
     const line = `  { name: ${JSON.stringify(name)}, provider: ${JSON.stringify(provider)}, arenaScore: ${model.arenaScore},${deprecated ? " deprecated: true," : ""}${openrouterFields} },\n`;
     const entries = [...updated.matchAll(MODEL_ENTRY)];
     const insertion = entries.find((entry) => Number(entry.groups.score) < model.arenaScore);
     const index = insertion ? updated.lastIndexOf("\n", insertion.index) + 1 : updated.lastIndexOf("];\n");
-    if (index < 0) throw new Error("Could not locate the LLM_MODELS array terminator");
+    if (index < 0) throw new Error("Could not locate the registry array terminator");
     updated = `${updated.slice(0, index)}${line}${updated.slice(index)}`;
-    added.push({ ...model, name, provider, openrouterSlug: pendingOpenRouter ? undefined : openrouterSlug, openrouterStatus: pendingOpenRouter ? "pending" : undefined, deprecated });
+    added.push({ ...model, name, provider, openrouterSlug: openrouterStatus === "pending" ? undefined : openrouterSlug, openrouterStatus, deprecated, listingSource, note });
   }
   return { updated, added };
 }
@@ -241,7 +330,44 @@ function metadata(source) {
   return { cutoff: cutoff ? decodeJsonString(cutoff) : undefined, votes: votes ? Number(votes) : undefined };
 }
 
+function escapeRegExp(value) { return value.replace(/[.*+?^${}()|[\]\\]/g, "\\$&"); }
+
+function snapshotPatterns(snapshot) {
+  return {
+    label: new RegExp(`(${escapeRegExp(snapshot.label)}: )\\d{4}-\\d{2}-\\d{2}`),
+    dateExport: snapshot.dateExport ? new RegExp(`(export const ${snapshot.dateExport}\\s*=\\s*")\\d{4}-\\d{2}-\\d{2}(")`) : undefined,
+  };
+}
+
+// Refreshes the snapshot comment and, for agent registries, the exported snapshot-date constant.
+function updateSnapshotDate(source, snapshot, date) {
+  const patterns = snapshotPatterns(snapshot);
+  // Replacer functions keep the date out of replacement-pattern parsing (a "$1" directly before digits is ambiguous).
+  let updated = source.replace(patterns.label, (_match, prefix) => `${prefix}${date}`);
+  if (patterns.dateExport) updated = updated.replace(patterns.dateExport, (_match, prefix, suffix) => `${prefix}${date}${suffix}`);
+  return updated;
+}
+
+function hasSnapshotMarkers(source, snapshot) {
+  const patterns = snapshotPatterns(snapshot);
+  return patterns.label.test(source) && (!patterns.dateExport || patterns.dateExport.test(source));
+}
+
+// Bootstrap skeleton for a missing or entry-less agent registry; addModels and sortModels fill it.
+function registrySkeleton(board, snapshotDate) {
+  return [
+    'import type { LLMModelDefinition } from "./llm-definitions";',
+    "",
+    `/** ${board.snapshot.label}: ${snapshotDate}. */`,
+    `export const ${board.exportName}: LLMModelDefinition[] = [`,
+    "];",
+    `export const ${board.snapshot.dateExport} = "${snapshotDate}";`,
+    "",
+  ].join("\n");
+}
+
 async function atomicWrite(path, content) {
+  await mkdir(dirname(path), { recursive: true });
   const temporary = resolve(dirname(path), `.${randomUUID()}.tmp`);
   try { await writeFile(temporary, content, "utf8"); await rename(temporary, path); }
   catch (error) { await unlink(temporary).catch(() => {}); throw error; }
@@ -266,6 +392,20 @@ async function loadOpenRouterCatalog(path) {
   return catalog;
 }
 
+// Returns why a slug cannot be charted (missing ID or unusable prices), or undefined when it can.
+function listingBlocker(slug, catalog) {
+  const model = catalog.get(slug);
+  if (!model) return "ID missing from OpenRouter catalog";
+  const values = [model.pricing?.prompt, model.pricing?.completion];
+  const prices = values.map((value) => typeof value === "string" && value.trim() ? Number(value) : NaN);
+  // Match fetchPricingMap's per-million conversion and cent rounding,
+  // then ParetoChart's positive-price filter. Reject invalid prices too.
+  const rounded = prices.map((price) => Math.round(price * 1_000_000 * 100) / 100);
+  if (prices.some((price) => !Number.isFinite(price) || price < 0) || rounded.some((price) => !Number.isFinite(price))) return "invalid or missing prompt/completion pricing";
+  if (!rounded.some((price) => price > 0)) return "both displayed prices round to zero; chart would hide this model";
+  return undefined;
+}
+
 function checkVisibility(source, catalog) {
   const blockers = [];
   let visible = 0;
@@ -288,19 +428,7 @@ function checkVisibility(source, catalog) {
       else pending += 1;
       continue;
     }
-    const model = catalog.get(slug);
-    let reason;
-    if (!model) {
-      reason = "ID missing from OpenRouter catalog";
-    } else {
-      const values = [model.pricing?.prompt, model.pricing?.completion];
-      const prices = values.map((value) => typeof value === "string" && value.trim() ? Number(value) : NaN);
-      // Match fetchPricingMap's per-million conversion and cent rounding,
-      // then ParetoChart's positive-price filter. Reject invalid prices too.
-      const rounded = prices.map((price) => Math.round(price * 1_000_000 * 100) / 100);
-      if (prices.some((price) => !Number.isFinite(price) || price < 0) || rounded.some((price) => !Number.isFinite(price))) reason = "invalid or missing prompt/completion pricing";
-      else if (!rounded.some((price) => price > 0)) reason = "both displayed prices round to zero; chart would hide this model";
-    }
+    const reason = listingBlocker(slug, catalog);
     if (reason) blockers.push(`${name} [${slug ?? "no slug"}]: ${reason}`);
     else visible += 1;
   }
@@ -309,13 +437,169 @@ function checkVisibility(source, catalog) {
   if (blockers.length) throw new Error("Chart visibility validation failed; this invocation wrote no registry. Agent: follow SKILL.md's autonomous repair loop: research exact identities in OpenRouter/provider sources, repair verified slug mappings, and rerun until resolved. Escalate only after exhausting relevant evidence; do not hide unresolved models or invent prices.");
 }
 
+// Code/Chat resolution: reviewed overrides, else namespace inference; the pending list marks listings as pending.
+function htmlListingResolver({ slugOverrides, pendingOpenRouterModels, deprecatedModels }) {
+  return (model, name) => {
+    const pendingOpenRouter = pendingOpenRouterModels.has(model.name);
+    if (pendingOpenRouter && slugOverrides[model.name]) throw new Error(`${model.name} cannot be both OpenRouter-pending and have a reviewed slug override`);
+    const { provider, openrouterSlug } = inferredMetadata(model, slugOverrides, name);
+    const deprecated = deprecatedModels.has(name);
+    if (pendingOpenRouter && deprecated) throw new Error(`${model.name} cannot be both OpenRouter-pending and deprecated`);
+    return { provider, openrouterSlug, openrouterStatus: pendingOpenRouter ? "pending" : undefined, deprecated };
+  };
+}
+
+// Agent resolution. The reviewed pending list is authoritative: a listed name stays pending even when
+// registry evidence has a slug. Otherwise reviewed overrides and code/chat registry entries matched by
+// comparisonKey() must agree, and any disagreement is pending. With no evidence, namespace inference is
+// used. Every slug must pass the live catalog/price check, or the entry is written as OpenRouter-pending
+// without a slug. Registry evidence supplies slugs only: source deprecated flags are never copied, and
+// agent entries are never deprecated.
+function agentListingResolver({ catalog, reuseIndex, slugOverrides, pendingOpenRouterModels }) {
+  const pendingResult = (provider, note) => ({ provider, openrouterStatus: "pending", listingSource: "pending", note, deprecated: false });
+  return (model, name) => {
+    const { provider } = organizationMetadata(model);
+    const evidence = [];
+    if (slugOverrides[model.name]) evidence.push({ kind: "override", slug: slugOverrides[model.name], label: "reviewed openrouter-slugs.json" });
+    for (const entry of reuseIndex.get(comparisonKey(name)) ?? []) {
+      const label = `${entry.registry} ${JSON.stringify(entry.name)}`;
+      evidence.push(entry.pending ? { kind: "pending", label: `${label} (pending)` } : { kind: "reused", slug: entry.slug, label });
+    }
+    const describe = (item) => `${item.label} => ${item.kind === "pending" ? "pending" : item.slug}`;
+    if (pendingOpenRouterModels.has(model.name)) {
+      const superseded = evidence.filter((item) => item.kind !== "pending").map(describe);
+      return pendingResult(provider, `reviewed openrouter-pending.json${superseded.length ? ` (takes precedence over registry evidence: ${superseded.join("; ")})` : ""}`);
+    }
+    const distinct = new Map();
+    for (const item of evidence) {
+      const key = item.kind === "pending" ? "pending" : `slug ${item.slug}`;
+      if (!distinct.has(key)) distinct.set(key, item);
+    }
+    if (distinct.size > 1) return pendingResult(provider, `conflicting listing evidence: ${evidence.map(describe).join("; ")}`);
+    const [item] = distinct.values();
+    if (item?.kind === "pending") return pendingResult(provider, item.label);
+    const slug = item ? item.slug : namespaceSlug(model, name);
+    const listingSource = item?.kind === "override" ? "reviewed override" : item ? "reused" : "inferred";
+    const basis = item ? item.label : "namespace inference";
+    const blocker = listingBlocker(slug, catalog);
+    if (blocker) return pendingResult(provider, `${basis} gives ${slug}, which fails validation: ${blocker}`);
+    return { provider, openrouterSlug: slug, listingSource, note: basis, deprecated: false };
+  };
+}
+
+async function loadReuseIndex(repo, paths) {
+  const index = new Map();
+  const notes = [];
+  for (const path of paths) {
+    let source;
+    try { source = await readFile(resolve(repo, path), "utf8"); }
+    catch (error) {
+      if (error.code !== "ENOENT") throw error;
+      notes.push(`reuse registry missing, skipped: ${path}`);
+      continue;
+    }
+    for (const entry of parseRegistryEntries(source)) {
+      const key = comparisonKey(entry.name);
+      index.set(key, [...(index.get(key) ?? []), { ...entry, registry: basename(path) }]);
+    }
+  }
+  return { index, notes };
+}
+
+function hfRowsFromPayload(payload, label) {
+  if (!payload || typeof payload !== "object" || !Array.isArray(payload.rows) || !Number.isInteger(payload.num_rows_total)) {
+    throw new Error(`${label} is not a Hugging Face datasets-server filter response (expected rows[] and num_rows_total)`);
+  }
+  const rows = payload.rows.map((entry, index) => {
+    if (!entry || typeof entry.row !== "object" || entry.row === null || Array.isArray(entry.row)) throw new Error(`${label}: row ${index} has no row object`);
+    return entry.row;
+  });
+  return { rows, total: payload.num_rows_total };
+}
+
+function hfFilterUrl(category, offset) {
+  const url = new URL(process.env.ARENA_UPDATER_HF_FILTER_URL ?? HF_FILTER_URL);
+  url.search = new URLSearchParams({ ...HF_DATASET, where: `"category"='${category}'`, offset: String(offset), length: String(HF_PAGE_LENGTH) }).toString();
+  return url;
+}
+
+async function fetchHfRows(category) {
+  const rows = [];
+  let total;
+  do {
+    const label = `Hugging Face ${category} page at offset ${rows.length}`;
+    const page = hfRowsFromPayload(await fetchJson(hfFilterUrl(category, rows.length)), label);
+    if (total !== undefined && page.total !== total) throw new Error("Hugging Face row total changed while paginating; rerun the update");
+    total = page.total;
+    if (total > HF_MAX_ROWS) throw new Error(`Hugging Face reports ${total} ${category} rows; refusing to read more than ${HF_MAX_ROWS}`);
+    if (page.rows.length === 0 && rows.length < total) throw new Error(`${label} returned no rows before ${total} were read`);
+    rows.push(...page.rows);
+  } while (rows.length < total);
+  return { rows, total };
+}
+
+function parseAgentLeaderboard(rows, category) {
+  const models = new Map();
+  const publishDates = new Set();
+  let categoryRows = 0;
+  for (const row of rows) {
+    if (row.category !== category) continue;
+    categoryRows += 1;
+    const name = row.model_name;
+    if (typeof name !== "string" || !name.trim()) throw new Error(`Hugging Face ${category} row ${categoryRows} has no model_name`);
+    if (typeof row.index_score !== "number" || !Number.isFinite(row.index_score)) throw new Error(`${name}: index_score must be a finite number`);
+    publishDates.add(row.leaderboard_publish_date);
+    const candidate = { name, organization: typeof row.organization === "string" ? row.organization : "", rating: row.index_score, rank: Number(row.rank) };
+    const current = models.get(name);
+    if (!current || candidate.rating > current.rating) models.set(name, candidate);
+  }
+  if (models.size < MIN_CREDIBLE_ROWS) throw new Error(`Parsed only ${models.size} ${category} rows; expected at least ${MIN_CREDIBLE_ROWS}. The Hugging Face leaderboard shape may have changed.`);
+  if (publishDates.size !== 1) throw new Error(`Expected one leaderboard_publish_date across ${category} rows, found ${publishDates.size}`);
+  const [snapshotDate] = publishDates;
+  if (typeof snapshotDate !== "string" || !ISO_DATE.test(snapshotDate)) throw new Error(`Invalid leaderboard_publish_date: ${JSON.stringify(snapshotDate)}`);
+  return { models, snapshotDate, categoryRows };
+}
+
+async function loadAgentFeed(options, board) {
+  let rows;
+  let total;
+  let source;
+  if (options.hfJson) {
+    const path = resolve(options.hfJson);
+    ({ rows, total } = hfRowsFromPayload(JSON.parse(await readFile(path, "utf8")), path));
+    source = path;
+  } else {
+    ({ rows, total } = await fetchHfRows(board.category));
+    source = `Hugging Face ${HF_DATASET.dataset} (${HF_DATASET.config}, category=${board.category})`;
+  }
+  if (rows.length < total) throw new Error(`Incomplete Hugging Face payload: ${rows.length} of ${total} rows present; save every page before using --hf-json`);
+  if (rows.length > total) throw new Error(`Hugging Face payload has ${rows.length} rows but num_rows_total is ${total}; refusing to guess which rows to keep`);
+  return { ...parseAgentLeaderboard(rows, board.category), source, total };
+}
+
+async function loadArenaFeed(options, board) {
+  const sourceUrl = options.url ?? board.url;
+  const page = options.html ? await readFile(resolve(options.html), "utf8") : await fetchHtml(sourceUrl);
+  const models = parseLeaderboard(page);
+  const { cutoff, votes } = metadata(page);
+  return { models, source: options.html ?? sourceUrl, cutoff, votes, snapshotDate: cutoff ? cutoff.slice(0, 10) : undefined };
+}
+
+async function readRegistrySource(target, board) {
+  try { return await readFile(target, "utf8"); }
+  catch (error) {
+    if (error.code === "ENOENT" && board.bootstrap) return undefined;
+    throw error;
+  }
+}
+
 async function main() {
   const options = parseArgs(process.argv.slice(2));
-  const leaderboard = LEADERBOARDS[options.leaderboard];
-  const sourceUrl = options.url ?? leaderboard.url;
-  const target = resolve(options.target ?? resolve(options.repo, leaderboard.target));
-  const page = options.html ? await readFile(resolve(options.html), "utf8") : await fetchHtml(sourceUrl);
-  const arenaModels = parseLeaderboard(page);
+  const board = LEADERBOARDS[options.leaderboard];
+  const agent = board.source === "huggingface";
+  const target = resolve(options.target ?? resolve(options.repo, board.target));
+  const feed = agent ? await loadAgentFeed(options, board) : await loadArenaFeed(options, board);
+  const arenaModels = feed.models;
   const aliases = await loadAliases(resolve(options.aliases));
   const slugOverrides = await loadAliases(resolve(options.slugOverrides));
   const pendingOpenRouterModels = await loadPendingOpenRouterModels(options.openrouterPending);
@@ -323,8 +607,10 @@ async function main() {
     if (slugOverrides[name]) throw new Error(`${name} cannot be both OpenRouter-pending and have a reviewed slug override`);
   }
   const deprecatedModels = await loadDeprecatedModels(options.deprecatedModels);
-  const registrySource = await readFile(target, "utf8");
-  const registry = parseRegistry(registrySource);
+  const registrySource = await readRegistrySource(target, board);
+  const registry = registrySource === undefined ? new Map() : parseRegistry(registrySource);
+  if (registry.size === 0 && !board.bootstrap) throw new Error("No model entries with name and arenaScore were found in the target registry");
+  const bootstrap = registry.size === 0;
   const registryByComparison = new Map();
   const registryByTokens = new Map();
   for (const name of registry.keys()) {
@@ -353,33 +639,55 @@ async function main() {
       matchedArenaNames.add(arenaName);
     }
   }
-  if (resolvedScores.size < MIN_CREDIBLE_ROWS) throw new Error(`Matched only ${resolvedScores.size} repository models; refusing to update`);
-  const scoreUpdate = updateSource(registrySource, resolvedScores);
+  if (!bootstrap && resolvedScores.size < MIN_CREDIBLE_ROWS) throw new Error(`Matched only ${resolvedScores.size} repository models; refusing to update`);
+  const scoreUpdate = updateSource(bootstrap ? registrySkeleton(board, feed.snapshotDate) : registrySource, resolvedScores);
   const unmatchedArenaModels = [...arenaModels.values()].filter((model) => !matchedArenaNames.has(model.name));
-  // Both leaderboards add missing models under the same metadata/price gate.
+  // Every leaderboard adds missing models under the same metadata/price gate.
   const additions = unmatchedArenaModels.map((model) => ({ ...model, arenaScore: Math.round(model.rating) }));
-  const modelUpdate = addModels(scoreUpdate.updated, additions, aliases, slugOverrides, pendingOpenRouterModels, deprecatedModels);
-  const { cutoff, votes } = metadata(page);
+  const catalog = await loadOpenRouterCatalog(options.openrouterJson);
+  const reuse = agent ? await loadReuseIndex(options.repo, board.reuseRegistries) : { index: new Map(), notes: [] };
+  const resolveListing = agent
+    ? agentListingResolver({ catalog, reuseIndex: reuse.index, slugOverrides, pendingOpenRouterModels })
+    : htmlListingResolver({ slugOverrides, pendingOpenRouterModels, deprecatedModels });
+  const modelUpdate = addModels(scoreUpdate.updated, additions, aliases, resolveListing);
   let updated = sortModels(modelUpdate.updated);
-  if (cutoff) updated = updated.replace(/(Text Arena Overall snapshot: )\d{4}-\d{2}-\d{2}/, `$1${cutoff.slice(0, 10)}`);
+  if (feed.snapshotDate && board.snapshot) updated = updateSnapshotDate(updated, board.snapshot, feed.snapshotDate);
+  if (board.bootstrap && !hasSnapshotMarkers(updated, board.snapshot)) throw new Error(`Generated registry lacks the "${board.snapshot.label}" comment or the ${board.snapshot.dateExport} export`);
   const { added } = modelUpdate;
   const changes = scoreUpdate.changes;
   const unmatchedArena = [...arenaModels.keys()].filter((name) => !matchedArenaNames.has(name)).sort();
   const unmatchedRegistry = [...registry.keys()].filter((name) => !resolvedScores.has(name)).sort();
   console.log(`Leaderboard: ${options.leaderboard}`);
-  console.log(`Source: ${options.html ?? sourceUrl}`);
-  console.log(`Vote cutoff: ${cutoff ?? "unknown"}`);
-  console.log(`Total votes: ${votes ?? "unknown"}`);
+  console.log(`Source: ${feed.source}`);
+  if (agent) {
+    console.log(`Arena reference: ${board.url}`);
+    console.log(`Snapshot date: ${feed.snapshotDate}`);
+    console.log(`Hugging Face rows: ${feed.total} total, ${feed.categoryRows} in category ${board.category}`);
+  } else {
+    console.log(`Vote cutoff: ${feed.cutoff ?? "unknown"}`);
+    console.log(`Total votes: ${feed.votes ?? "unknown"}`);
+  }
   console.log(`Parsed Arena models: ${arenaModels.size}`);
+  if (bootstrap) console.log(`Target ${target} is missing or has no entries; ${options.write ? "creating" : "--write will create"} it from the leaderboard.`);
   console.log(`Matched repository models: ${resolvedScores.size} / ${registry.size}`);
   console.log(`Changed scores: ${changes.length}`);
   for (const { name, oldScore, newScore } of changes) console.log(`  ${name}: ${oldScore} -> ${newScore}`);
   console.log(`New models: ${added.length}`);
-  for (const { name, provider, arenaScore, openrouterSlug, openrouterStatus, deprecated } of added) console.log(`  ${name}: provider=${provider}, arenaScore=${arenaScore}, ${openrouterStatus ? `openrouterStatus=${openrouterStatus}` : `openrouterSlug=${openrouterSlug}`}${deprecated ? ", deprecated=true (explicit list)" : ""}`);
+  for (const { name, provider, arenaScore, openrouterSlug, openrouterStatus, deprecated, listingSource, note } of added) {
+    const listing = listingSource ? ` [${listingSource}${note ? `: ${note}` : ""}]` : "";
+    console.log(`  ${name}: provider=${provider}, arenaScore=${arenaScore}, ${openrouterStatus ? `openrouterStatus=${openrouterStatus}` : `openrouterSlug=${openrouterSlug}`}${deprecated ? ", deprecated=true (explicit list)" : ""}${listing}`);
+  }
+  if (agent) {
+    const sourceCounts = new Map();
+    for (const { listingSource } of added) sourceCounts.set(listingSource, (sourceCounts.get(listingSource) ?? 0) + 1);
+    console.log(`New listing sources: ${[...sourceCounts].map(([key, count]) => `${key}=${count}`).join(", ") || "none"}`);
+    const pendingNames = parseRegistryEntries(updated).filter((entry) => entry.pending).map((entry) => entry.name);
+    console.log(`OpenRouter-pending entries in resulting registry (${pendingNames.length}): ${pendingNames.join(", ") || "none"}`);
+  }
+  for (const note of reuse.notes) console.log(`Note: ${note}`);
   console.log(`Arena models to add (${unmatchedArena.length}): ${unmatchedArena.join(", ") || "none"}`);
   console.log(`Unmatched repository models (${unmatchedRegistry.length}): ${unmatchedRegistry.join(", ") || "none"}`);
   console.log(`OpenRouter source: ${options.openrouterJson ?? "https://openrouter.ai/api/v1/models (live)"}`);
-  const catalog = await loadOpenRouterCatalog(options.openrouterJson);
   checkVisibility(updated, catalog);
   if (options.write) { await atomicWrite(target, updated); console.log(`Updated: ${target}`); }
   else console.log("Dry run only; pass --write to update the registry.");

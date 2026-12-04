@@ -11,7 +11,6 @@
   "Kimi K3.1 Pro (Max)": "moonshotai/kimi-k3.1-pro",
   "GPT-6.1 Terra (Max)": "openai/gpt-6.1-terra",
   "Muse Ember (Max)": "meta/muse-ember",
-  "Muse Wonder Full (Max)": "meta/muse-wonder",
   "NVIDIA-Nemotron-3.5-Super-VL-120B-A12B (NVFP4)": "nvidia/nemotron-3.5-super-vl",
   "Inkling 2 Small": "thinkingmachines/inkling-2-small",
   "Beam 1.0 501B A23B": "reflection/beam-1.0-501b-a23b",
@@ -154,5 +153,17 @@
   "gpt-3.5-turbo-0125": "openai/gpt-3.5-turbo",
   "llama-3.1-8b-instruct": "meta-llama/llama-3.1-8b-instruct",
   "llama-3.2-3b-instruct": "meta-llama/llama-3.2-3b-instruct",
-  "llama-3.2-1b-instruct": "meta-llama/llama-3.2-1b-instruct"
+  "llama-3.2-1b-instruct": "meta-llama/llama-3.2-1b-instruct",
+  "Claude Sonnet 5.5 (Max)": "anthropic/claude-sonnet-5.5",
+  "GPT-6.1 Sol (Medium)": "openai/gpt-6.1-sol",
+  "GPT-6.1 Terra (Medium)": "openai/gpt-6.1-terra",
+  "GPT-6 Luna (Medium)": "openai/gpt-6-luna",
+  "GPT-6 Luna (Low)": "openai/gpt-6-luna",
+  "GPT-5.5 (xHigh)": "openai/gpt-5.5",
+  "Grok 4.6 (xHigh)": "x-ai/grok-4.6",
+  "MiniMax-M4": "minimax/minimax-m4",
+  "Ergo": "amazon/ergo-1.0",
+  "GLM-5.4 (Max)": "z-ai/glm-5.4",
+  "Qwen3.7-Max": "qwen/qwen3.7-max",
+  "Nemotron 3 Ultra": "nvidia/nemotron-3-ultra-550b-a55b"
 }
