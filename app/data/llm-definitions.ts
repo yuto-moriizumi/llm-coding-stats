@@ -10,6 +10,13 @@ interface LLMModelFields {
   throughput?: number;
   /** Historical/retired entry hidden by default; unrelated to OpenRouter listing status. */
   deprecated?: boolean;
+  /**
+   * models.dev の canonical_model_id（例: "zhipuai/glm-5.3"）。
+   * OpenRouter slug とは独立したモデル同一性で、OpenCode Go のプラン提供判定などに使う。
+   */
+  canonicalId?: string;
+  /** Agent leaderboard の Cost per task（USD/task, p50）。agent ページ専用。 */
+  costPerTask?: number;
 }
 
 type OpenRouterListing =

@@ -19,14 +19,22 @@ import {
   type LLMModel,
   type Provider,
 } from "../data/llm-definitions";
-import { isOpenCodeGoModel } from "../data/opencode-go-models";
 
 // ── Props ────────────────────────────────────────────────────
+/**
+ * Which metric drives the x axis.
+ * - "price": OpenRouter blended token price (default, used by / and /chat)
+ * - "cost": raw Cost per task from the agent dataset (used by /agent/*)
+ */
+export type ChartMode = "price" | "cost";
+
 interface ParetoChartProps {
   models: LLMModel[];
   selectedModel?: LLMModel | null;
   onSelectModel?: (model: LLMModel) => void;
   priceRatio?: number;
+  openCodeGoCanonicalIds: readonly string[];
+  mode?: ChartMode;
 }
 
 // ── Chart margins (for label positioning) ────────────────────
@@ -51,8 +59,11 @@ function generateLinearTicks(min: number, max: number, count = 5): number[] {
 }
 
 // ── Pareto frontier computation ──────────────────────────────
-function computeParetoFrontier(models: LLMModel[], inputRatio: number = 3): LLMModel[] {
-  const sorted = [...models].sort((a, b) => blendedPrice(a, inputRatio) - blendedPrice(b, inputRatio));
+function computeParetoFrontier(
+  models: LLMModel[],
+  getX: (model: LLMModel) => number,
+): LLMModel[] {
+  const sorted = [...models].sort((a, b) => getX(a) - getX(b));
   const frontier: LLMModel[] = [];
   let bestScore = -Infinity;
 
@@ -72,20 +83,63 @@ function formatPrice(price: number): string {
   return `$${price.toFixed(2)}`;
 }
 
+/**
+ * Cost-per-task values span ~0.0118–21.66 USD, so a raw float would be noisy.
+ * Show mantissa at 2 significant digits and let Recharts place the ticks.
+ * (The stored value is never rounded; this is display-only.)
+ */
+function formatCost(cost: number): string {
+  return `$${Number(cost.toPrecision(2))}`;
+}
+
+/** More precise cost display for tooltips (axis ticks stay short). */
+function formatCostDetail(cost: number): string {
+  if (cost >= 1) return `$${cost.toFixed(2)}`;
+  if (cost >= 0.01) return `$${cost.toFixed(4)}`;
+  return `$${Number(cost.toPrecision(2))}`;
+}
+
+/** Log-scale ticks at 1/2/5 × powers of ten, clipped to the domain. */
+function generateLogTicks(min: number, max: number): number[] {
+  if (!(min > 0) || !(max > min)) return [min, max].filter((v) => v > 0);
+  const ticks: number[] = [];
+  const startExp = Math.floor(Math.log10(min));
+  const endExp = Math.ceil(Math.log10(max));
+  for (let exp = startExp; exp <= endExp; exp += 1) {
+    for (const mult of [1, 2, 5]) {
+      const value = mult * Math.pow(10, exp);
+      if (value >= min && value <= max) ticks.push(value);
+    }
+  }
+  return ticks;
+}
+
 // ── Custom Tooltip ───────────────────────────────────────────
 interface CustomTooltipProps {
   active?: boolean;
   hoveredModel?: LLMModel | null;
   priceRatio?: number;
+  mode?: ChartMode;
 }
 
-function CustomTooltip({ active, hoveredModel, priceRatio = 3 }: CustomTooltipProps) {
+function CustomTooltip({
+  active,
+  hoveredModel,
+  priceRatio = 3,
+  mode = "price",
+}: CustomTooltipProps) {
   if (!active || !hoveredModel) return null;
+
+  const isCost = mode === "cost";
+  const cost = hoveredModel.costPerTask;
+  const costLabel = cost == null ? "N/A" : formatCostDetail(cost);
 
   return (
     <div className="rounded-lg border border-white/10 bg-gray-900/95 px-3 py-2 text-xs shadow-xl backdrop-blur-sm">
       <div className="mb-2 font-medium text-gray-100">
-        {hoveredModel.name} — ${blendedPrice(hoveredModel, priceRatio).toFixed(2)}/1M
+        {isCost
+          ? `${hoveredModel.name} — ${costLabel}/task`
+          : `${hoveredModel.name} — $${blendedPrice(hoveredModel, priceRatio).toFixed(2)}/1M`}
         {hoveredModel.deprecated && (
           <span className="ml-2 rounded bg-red-500/20 px-1.5 py-0.5 text-[10px] text-red-400">
             Deprecated
@@ -97,23 +151,31 @@ function CustomTooltip({ active, hoveredModel, priceRatio = 3 }: CustomTooltipPr
           <span className="text-gray-300">Arena:</span>{" "}
           {hoveredModel.arenaScore}
         </span>
-        <span>
-          <span className="text-gray-300">Blended price:</span> $
-          {blendedPrice(hoveredModel, priceRatio).toFixed(2)}/1M
-        </span>
-        <span>
-          <span className="text-gray-300">Input:</span> $
-          {hoveredModel.inputPrice}/1M
-        </span>
-        <span>
-          <span className="text-gray-300">Output:</span> $
-          {hoveredModel.outputPrice}/1M
-        </span>
-        {hoveredModel.throughput != null && (
+        {isCost ? (
           <span>
-            <span className="text-gray-300">Throughput:</span>{" "}
-            {hoveredModel.throughput} tok/s
+            <span className="text-gray-300">Cost per task:</span> {costLabel}
           </span>
+        ) : (
+          <>
+            <span>
+              <span className="text-gray-300">Blended price:</span> $
+              {blendedPrice(hoveredModel, priceRatio).toFixed(2)}/1M
+            </span>
+            <span>
+              <span className="text-gray-300">Input:</span> $
+              {hoveredModel.inputPrice}/1M
+            </span>
+            <span>
+              <span className="text-gray-300">Output:</span> $
+              {hoveredModel.outputPrice}/1M
+            </span>
+            {hoveredModel.throughput != null && (
+              <span>
+                <span className="text-gray-300">Throughput:</span>{" "}
+                {hoveredModel.throughput} tok/s
+              </span>
+            )}
+          </>
         )}
         <span className="mt-0.5 flex items-center gap-1">
           <span
@@ -225,6 +287,8 @@ export default function ParetoChart({
   selectedModel: selectedModelProp,
   onSelectModel,
   priceRatio = 3,
+  openCodeGoCanonicalIds,
+  mode = "price",
 }: ParetoChartProps) {
   const containerRef = useRef<HTMLDivElement>(null);
   const chartWrapperRef = useRef<HTMLDivElement>(null);
@@ -293,14 +357,38 @@ export default function ParetoChart({
     svg.addEventListener('mousedown', handleMouseDown);
     return () => svg.removeEventListener('mousedown', handleMouseDown);
   }, []);
-  // Filter models by selected providers and minimum throughput (exclude $0 price models for log scale)
+  // OpenCode Go プランに含まれる canonical id の集合（サーバー側で解決済み）
+  const openCodeGoCanonicalIdSet = useMemo(
+    () => new Set(openCodeGoCanonicalIds),
+    [openCodeGoCanonicalIds],
+  );
+
+  // The x metric: raw Cost per task (agent pages) or blended token price.
+  const getX = useCallback(
+    (model: LLMModel): number | null =>
+      mode === "cost"
+        ? (model.costPerTask ?? null)
+        : blendedPrice(model, priceRatio),
+    [mode, priceRatio],
+  );
+
+  // Models that can appear on the chart: cost mode drops entries without a
+  // costPerTask; price mode drops entries with no token pricing ($0).
+  const eligibleModels = useMemo(
+    () =>
+      mode === "cost"
+        ? models.filter((m) => m.costPerTask != null)
+        : models.filter((m) => m.inputPrice > 0 || m.outputPrice > 0),
+    [models, mode],
+  );
+
+  // Filter models by selected providers and minimum throughput
   const filteredModels = useMemo(() => {
-    const priced = models.filter((m) => m.inputPrice > 0 || m.outputPrice > 0);
     let result =
       selectedProviders.size === 0
-        ? priced
-        : priced.filter((m) => selectedProviders.has(m.provider));
-    if (minThroughput > 0) {
+        ? eligibleModels
+        : eligibleModels.filter((m) => selectedProviders.has(m.provider));
+    if (mode === "price" && minThroughput > 0) {
       result = result.filter(
         (m) => m.throughput == null || m.throughput >= minThroughput,
       );
@@ -309,25 +397,45 @@ export default function ParetoChart({
       result = result.filter((m) => !m.deprecated);
     }
     if (openCodeGoOnly) {
-      result = result.filter((m) => isOpenCodeGoModel(m));
+      result = result.filter(
+        (m) => m.canonicalId != null && openCodeGoCanonicalIdSet.has(m.canonicalId),
+      );
     }
     return result;
-  }, [models, selectedProviders, minThroughput, showDeprecated, openCodeGoOnly]);
+  }, [
+    eligibleModels,
+    mode,
+    selectedProviders,
+    minThroughput,
+    showDeprecated,
+    openCodeGoOnly,
+    openCodeGoCanonicalIdSet,
+  ]);
 
   // Compute pareto frontier
   const paretoFrontier = useMemo(
-    () => computeParetoFrontier(filteredModels, priceRatio),
-    [filteredModels, priceRatio],
+    () =>
+      computeParetoFrontier(
+        filteredModels,
+        (model) => getX(model) ?? Number.POSITIVE_INFINITY,
+      ),
+    [filteredModels, getX],
   );
 
-  // Auto-compute price axis range from filtered data (with 5% padding)
+  // Auto-compute x axis range from filtered data (with 5% padding)
   const { priceMin, priceMax } = useMemo(() => {
     if (filteredModels.length === 0) return { priceMin: 0.01, priceMax: 10 };
-    const prices = filteredModels.map((m) => blendedPrice(m, priceRatio));
+    const prices = filteredModels.map((m) => getX(m) ?? 1);
     const min = Math.min(...prices);
     const max = Math.max(...prices);
     return { priceMin: min * 0.95, priceMax: max * 1.05 };
-  }, [filteredModels, priceRatio]);
+  }, [filteredModels, getX]);
+
+  // Log ticks for the cost axis (spans ~3 decades: 0.0118 → 21.66 USD/task)
+  const costTicks = useMemo(
+    () => (mode === "cost" ? generateLogTicks(priceMin, priceMax) : []),
+    [mode, priceMin, priceMax],
+  );
 
   // Auto-compute score range from filtered data
   const { scoreMin, scoreMax, scoreTicks } = useMemo(() => {
@@ -356,18 +464,25 @@ export default function ParetoChart({
     return [scoreMin, scoreMax];
   }, [zoomDomain, scoreMin, scoreMax]);
 
-  // Scatter data: fixed array of all priced models. Hidden ones get NaN coordinates (Recharts skips NaN points).
+  // Scatter data: fixed array of all eligible models. Hidden ones get NaN coordinates (Recharts skips NaN points).
   const scatterInput = useMemo(() => {
-    const priced = models.filter((m) => m.inputPrice > 0 || m.outputPrice > 0);
+    const eligible =
+      mode === "cost"
+        ? models.filter((m) => m.costPerTask != null)
+        : models.filter((m) => m.inputPrice > 0 || m.outputPrice > 0);
     const visibleNames = new Set(filteredModels.map((m) => m.name));
-    return priced.map((model) => {
+    return eligible.map((model) => {
       if (!visibleNames.has(model.name)) {
         // NaN causes scale.map(NaN) => null => cx/cy=null => dot skipped by Recharts
         return { ...model, x: NaN, y: NaN };
       }
-      return { ...model, x: blendedPrice(model, priceRatio), y: model.arenaScore };
+      const x = getX(model);
+      if (x == null) {
+        return { ...model, x: NaN, y: NaN };
+      }
+      return { ...model, x, y: model.arenaScore };
     });
-  }, [models, filteredModels, priceRatio]);
+  }, [models, filteredModels, getX, mode]);
 
   // ── Mouse interaction for zoom ──
   const getDataCoordinate = useCallback(
@@ -714,43 +829,45 @@ export default function ParetoChart({
         )}
       </div>
 
-      {/* Throughput filter */}
-      <div className="mb-3 flex flex-wrap items-center gap-3">
-        <span className="text-sm font-medium text-gray-400">
-          Min Throughput:
-        </span>
-        <div className="flex flex-wrap gap-1">
-          {THROUGHPUT_PRESETS.map((value) => {
-            const active = minThroughput === value;
-            return (
-              <button
-                key={value}
-                onClick={() => setMinThroughput(value)}
-                className={`rounded-md border px-2 py-0.5 text-sm transition-colors ${
-                  active
-                    ? "border-blue-500/60 bg-blue-500/20 text-blue-400"
-                    : "border-white/10 text-gray-500 hover:text-gray-300"
-                }`}
-              >
-                {value === 0 ? "All" : `${value}+`}
-              </button>
-            );
-          })}
+      {/* Throughput filter — only meaningful for token-priced models */}
+      {mode === "price" && (
+        <div className="mb-3 flex flex-wrap items-center gap-3">
+          <span className="text-sm font-medium text-gray-400">
+            Min Throughput:
+          </span>
+          <div className="flex flex-wrap gap-1">
+            {THROUGHPUT_PRESETS.map((value) => {
+              const active = minThroughput === value;
+              return (
+                <button
+                  key={value}
+                  onClick={() => setMinThroughput(value)}
+                  className={`rounded-md border px-2 py-0.5 text-sm transition-colors ${
+                    active
+                      ? "border-blue-500/60 bg-blue-500/20 text-blue-400"
+                      : "border-white/10 text-gray-500 hover:text-gray-300"
+                  }`}
+                >
+                  {value === 0 ? "All" : `${value}+`}
+                </button>
+              );
+            })}
+          </div>
+          <input
+            type="range"
+            min={throughputRange.min}
+            max={Math.min(throughputRange.max, 100)}
+            step={1}
+            value={minThroughput || throughputRange.min}
+            onChange={(e) => setMinThroughput(Number(e.target.value))}
+            className="throughput-slider h-1.5 w-48 cursor-pointer accent-blue-500 sm:w-64 lg:w-80"
+            title={`Min throughput: ${minThroughput} tok/s`}
+          />
+          {minThroughput > 0 && (
+            <span className="text-sm text-gray-500">≥{minThroughput} tok/s</span>
+          )}
         </div>
-        <input
-          type="range"
-          min={throughputRange.min}
-          max={Math.min(throughputRange.max, 100)}
-          step={1}
-          value={minThroughput || throughputRange.min}
-          onChange={(e) => setMinThroughput(Number(e.target.value))}
-          className="throughput-slider h-1.5 w-48 cursor-pointer accent-blue-500 sm:w-64 lg:w-80"
-          title={`Min throughput: ${minThroughput} tok/s`}
-        />
-        {minThroughput > 0 && (
-          <span className="text-sm text-gray-500">≥{minThroughput} tok/s</span>
-        )}
-      </div>
+      )}
 
       {/* Deprecated model toggle */}
       <div className="mb-3 flex items-center gap-2">
@@ -847,11 +964,15 @@ export default function ParetoChart({
                   dataKey="x"
                   scale="log"
                   domain={[xDomain[0], xDomain[1]]}
-                  tickFormatter={formatPrice}
+                  ticks={mode === "cost" ? costTicks : undefined}
+                  tickFormatter={mode === "cost" ? formatCost : formatPrice}
                   tick={{ fill: "#eeeef0", fontSize: 13 }}
                   stroke="rgba(255,255,255,0.2)"
                   label={{
-                    value: `Blended price per 1M tokens (${priceRatio}:1 Ratio)`,
+                    value:
+                      mode === "cost"
+                        ? "Cost per task (USD, p50)"
+                        : `Blended price per 1M tokens (${priceRatio}:1 Ratio)`,
                     position: "insideBottom",
                     offset: -10,
                     fill: "#9ca3af",
@@ -883,7 +1004,7 @@ export default function ParetoChart({
                 <ZAxis range={[1, 1]} />
 
                 <Tooltip
-                  content={<CustomTooltip hoveredModel={hoveredModel} priceRatio={priceRatio} />}
+                  content={<CustomTooltip hoveredModel={hoveredModel} priceRatio={priceRatio} mode={mode} />}
                   active={hoveredModel !== null}
                   cursor={{
                     strokeDasharray: "3,3",
@@ -914,7 +1035,7 @@ export default function ParetoChart({
                   <Scatter
                     name="Pareto Frontier"
                     data={paretoFrontier.map((model) => ({
-                       x: blendedPrice(model, priceRatio),
+                      x: getX(model) ?? NaN,
                       y: model.arenaScore,
                       ...model,
                     }))}

@@ -2,6 +2,7 @@ import Link from "next/link";
 import ChartSection from "./ChartSection";
 import type { LLMModel, LLMModelDefinition } from "../data/llm-definitions";
 import { fetchEndpointMap, fetchPricingMap, fetchThroughputMap } from "../lib/openrouter";
+import { fetchOpenCodeGoCatalog } from "../lib/opencode-go";
 
 interface LeaderboardPageProps {
   models: readonly LLMModelDefinition[];
@@ -40,9 +41,25 @@ export default async function LeaderboardPage({
   sourceUrl,
   snapshotDate,
 }: LeaderboardPageProps) {
-  const [models, endpointMap] = await Promise.all([
-    getEnrichedModels(definitions),
-    fetchEndpointMap(definitions),
+  // Agent views plot the raw Cost per task from the source dataset. They must
+  // never hit OpenRouter: no throughput/pricing/endpoint fetches, and token
+  // prices are passed as 0 (ignored by the chart's cost mode).
+  const isAgent = activeView === "agent-code" || activeView === "agent-chat";
+
+  const [models, endpointMap, openCodeGoCatalog] = await Promise.all([
+    isAgent
+      ? Promise.resolve(
+          definitions.map(
+            (model): LLMModel => ({
+              ...model,
+              inputPrice: 0,
+              outputPrice: 0,
+            }),
+          ),
+        )
+      : getEnrichedModels(definitions),
+    isAgent ? Promise.resolve(undefined) : fetchEndpointMap(definitions),
+    fetchOpenCodeGoCatalog(),
   ]);
 
   return (
@@ -54,7 +71,9 @@ export default async function LeaderboardPage({
             <p className="text-sm text-gray-500">
               {description}
               <span className="ml-1 text-gray-600">
-                (throughput &amp; prices from OpenRouter, 10min cache)
+                {isAgent
+                  ? "(cost per task from Hugging Face lmarena-ai/leaderboard-dataset, config agent, cost_per_task_p50)"
+                  : "(throughput & prices from OpenRouter, 10min cache)"}
               </span>
             </p>
           </div>
@@ -92,7 +111,12 @@ export default async function LeaderboardPage({
       </header>
 
       <main className="flex w-full flex-1 flex-col px-4 py-2">
-        <ChartSection models={models} endpointMap={endpointMap} />
+        <ChartSection
+          models={models}
+          endpointMap={endpointMap}
+          openCodeGoCanonicalIds={openCodeGoCatalog.canonicalIds}
+          mode={isAgent ? "cost" : "price"}
+        />
       </main>
 
       <footer className="border-t border-white/5 px-6 py-3">
@@ -102,7 +126,10 @@ export default async function LeaderboardPage({
             <a className="underline hover:text-gray-400" href={sourceUrl} target="_blank" rel="noreferrer">
               {sourceLabel}
             </a>{" "}
-            snapshot from {snapshotDate}. Prices and throughput are from OpenRouter and refreshed every 10 minutes.
+            snapshot from {snapshotDate}.{" "}
+            {isAgent
+              ? "Cost per task is cost_per_task_p50 from Hugging Face lmarena-ai/leaderboard-dataset (config: agent)."
+              : "Prices and throughput are from OpenRouter and refreshed every 10 minutes."}
           </p>
         </div>
       </footer>

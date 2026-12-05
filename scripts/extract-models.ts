@@ -15,6 +15,8 @@ type StoredModel = {
   arenaScore: number;
   openrouterSlug: string;
   deprecated: boolean;
+  canonicalId?: string;
+  costPerTask?: number;
 };
 
 type Target = "code" | "chat";
@@ -167,12 +169,16 @@ function readStoredModels(modelDataPath: string): Map<string, StoredModel> {
     if (!provider || !arenaScore || !openrouterSlug) {
       continue;
     }
+    const canonicalId = entry.match(/canonicalId: "((?:\\.|[^"\\])*)"/)?.[1];
+    const costMatch = entry.match(/costPerTask: ([-+]?(?:\d+\.?\d*|\.\d+)(?:[eE][-+]?\d+)?)/)?.[1];
     models.set(name, {
       name,
       provider,
       arenaScore: Number(arenaScore),
       openrouterSlug,
       deprecated: /deprecated: true/.test(entry),
+      canonicalId: canonicalId === undefined ? undefined : JSON.parse(`"${canonicalId}"`),
+      costPerTask: costMatch === undefined ? undefined : Number(costMatch),
     });
   }
 
@@ -201,7 +207,15 @@ function writeModelData(
     }
 
     const deprecated = metadata.deprecated ? ", deprecated: true" : "";
-    return `  { name: ${JSON.stringify(modelName)}, provider: "${metadata.provider}", arenaScore: ${score}${deprecated}, openrouterSlug: "${metadata.openrouterSlug}" },`;
+    const canonicalId =
+      metadata.canonicalId === undefined
+        ? ""
+        : `, canonicalId: ${JSON.stringify(metadata.canonicalId)}`;
+    const costPerTask =
+      metadata.costPerTask === undefined
+        ? ""
+        : `, costPerTask: ${JSON.stringify(metadata.costPerTask)}`;
+    return `  { name: ${JSON.stringify(modelName)}, provider: "${metadata.provider}", arenaScore: ${score}${deprecated}, openrouterSlug: "${metadata.openrouterSlug}"${canonicalId}${costPerTask} },`;
   });
 
   const source = readFileSync(modelDataPath, "utf8");

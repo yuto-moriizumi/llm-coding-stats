@@ -490,7 +490,7 @@ test("agent-code pages through every Hugging Face row, filters by category, and 
 
   const paged = await runAsync([...f.base, "--write"], { ARENA_UPDATER_HF_FILTER_URL: `http://127.0.0.1:${pageServer.address().port}/filter` });
   assert.equal(paged.status, 0, paged.stderr);
-  assert.deepEqual(requests, [{ category: "code", offset: 0, length: 100 }, { category: "code", offset: 100, length: 100 }]);
+  assert.deepEqual(requests, [{ category: "code", offset: 0, length: 100 }, { category: "code", offset: 100, length: 100 }, { category: "overall", offset: 0, length: 100 }]);
   assert.match(paged.stdout, /Hugging Face rows: 105 total, 105 in category code/);
   assert.equal(entryLines(await readFile(f.target, "utf8")).length, 105);
 });
