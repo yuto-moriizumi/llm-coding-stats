@@ -19,6 +19,7 @@ import {
   type LLMModel,
   type Provider,
 } from "../data/llm-definitions";
+import { isOpenCodeGoModel } from "../data/opencode-go-models";
 
 // ── Props ────────────────────────────────────────────────────
 interface ParetoChartProps {
@@ -234,6 +235,7 @@ export default function ParetoChart({
   );
   const [minThroughput, setMinThroughput] = useState<number>(0);
   const [showDeprecated, setShowDeprecated] = useState<boolean>(false);
+  const [openCodeGoOnly, setOpenCodeGoOnly] = useState<boolean>(false);
 
   // ── Zoom state ──
   const [zoomDomain, setZoomDomain] = useState<{
@@ -306,8 +308,11 @@ export default function ParetoChart({
     if (!showDeprecated) {
       result = result.filter((m) => !m.deprecated);
     }
+    if (openCodeGoOnly) {
+      result = result.filter((m) => isOpenCodeGoModel(m));
+    }
     return result;
-  }, [models, selectedProviders, minThroughput, showDeprecated]);
+  }, [models, selectedProviders, minThroughput, showDeprecated, openCodeGoOnly]);
 
   // Compute pareto frontier
   const paretoFrontier = useMemo(
@@ -760,6 +765,32 @@ export default function ParetoChart({
         </label>
       </div>
 
+      {/* Subscription plan filter */}
+      <div className="mb-3 flex flex-wrap items-center gap-2">
+        <span className="text-sm font-medium text-gray-400">Plan:</span>
+        <button
+          type="button"
+          onClick={() => setOpenCodeGoOnly((v) => !v)}
+          aria-pressed={openCodeGoOnly}
+          aria-label="Only show models included in the OpenCode Go plan"
+          className={`flex items-center gap-1.5 rounded-md border px-2 py-1 text-sm transition-colors ${
+            openCodeGoOnly
+              ? "border-blue-500/60 bg-blue-500/20 text-blue-400"
+              : "border-white/10 text-gray-500 hover:text-gray-300"
+          }`}
+        >
+          <span
+            className="inline-block h-2 w-2 rounded-full"
+            style={{
+              backgroundColor: openCodeGoOnly
+                ? "rgb(96 165 250)"
+                : "rgba(255,255,255,0.25)",
+            }}
+          />
+          OpenCode Go
+        </button>
+      </div>
+
       {/* Zoom controls */}
       <div className="mb-2 flex items-center gap-2">
         <button
@@ -903,6 +934,13 @@ export default function ParetoChart({
                 />
               </ComposedChart>
             </ResponsiveContainer>
+          </div>
+        )}
+        {filteredModels.length === 0 && (
+          <div className="pointer-events-none absolute inset-0 z-10 flex items-center justify-center">
+            <p className="rounded-md border border-white/10 bg-gray-900/80 px-3 py-2 text-sm text-gray-400">
+              No models match the current filters.
+            </p>
           </div>
         )}
       </div>
