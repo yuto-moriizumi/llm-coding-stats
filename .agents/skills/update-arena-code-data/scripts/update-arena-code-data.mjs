@@ -46,6 +46,7 @@ const LEADERBOARDS = {
 const MIN_CREDIBLE_ROWS = 20;
 const HF_FILTER_URL = "https://datasets-server.huggingface.co/filter";
 const HF_DATASET = { dataset: "lmarena-ai/leaderboard-dataset", config: "agent_capability", split: "latest" };
+const HF_AGENT_DATASET = { dataset: "lmarena-ai/leaderboard-dataset", config: "agent", split: "latest" };
 const HF_PAGE_LENGTH = 100;
 const HF_MAX_ROWS = 1_000;
 const SKILL_DIR = resolve(dirname(fileURLToPath(import.meta.url)), "..");
@@ -261,22 +262,36 @@ function parseRegistry(source) {
   return registry;
 }
 
-function updateSource(source, scores) {
+function updateSource(source, scores, costs = new Map()) {
   const changes = [];
   const updated = source.replace(MODEL_ENTRY, (...arguments_) => {
+    const match = arguments_[0];
     const groups = arguments_.at(-1);
     const name = decodeJsonString(groups.name);
     const oldScore = Number(groups.score);
     const newScore = scores.get(name) ?? oldScore;
     if (newScore !== oldScore) changes.push({ name, oldScore, newScore });
-    return `${groups.prefix}${newScore}${groups.suffix}`;
+    let entry = match.replace(/(arenaScore:\s*)\d+/, (_match, prefix) => `${prefix}${newScore}`);
+    if (costs.has(name)) entry = applyCostField(entry, costs.get(name));
+    return entry;
   });
   return { updated, changes };
 }
 
+// Sets or removes costPerTask without disturbing other fields (including canonicalId).
+function applyCostField(entry, value) {
+  const existing = /\bcostPerTask:\s*[-+]?(?:\d+\.?\d*|\.\d+)(?:[eE][-+]?\d+)?/.exec(entry);
+  if (value === null || value === undefined) {
+    return existing ? entry.replace(/\s*,\s*costPerTask:\s*[^,}\s]+/, "") : entry;
+  }
+  const field = `costPerTask: ${JSON.stringify(value)}`;
+  if (existing) return entry.slice(0, existing.index) + field + entry.slice(existing.index + existing[0].length);
+  return entry.replace(/\s*\}$/, (closing) => `, ${field}${closing}`);
+}
+
 // Each resolver returns { provider, openrouterSlug } or { provider, openrouterStatus: "pending" },
 // with optional listingSource/note (agent boards) and deprecated (Code/Chat explicit list).
-function addModels(source, additions, aliases, resolveListing) {
+function addModels(source, additions, aliases, resolveListing, costs = new Map()) {
   let updated = source;
   const added = [];
   const addedNames = new Set();
@@ -286,7 +301,9 @@ function addModels(source, additions, aliases, resolveListing) {
     addedNames.add(name);
     const { provider, openrouterSlug, openrouterStatus, deprecated = false, listingSource, note } = resolveListing(model, name);
     const openrouterFields = openrouterStatus === "pending" ? ' openrouterStatus: "pending"' : ` openrouterSlug: ${JSON.stringify(openrouterSlug)}`;
-    const line = `  { name: ${JSON.stringify(name)}, provider: ${JSON.stringify(provider)}, arenaScore: ${model.arenaScore},${deprecated ? " deprecated: true," : ""}${openrouterFields} },\n`;
+    const cost = costs.get(model.name);
+    const costField = typeof cost === "number" ? `, costPerTask: ${JSON.stringify(cost)}` : "";
+    const line = `  { name: ${JSON.stringify(name)}, provider: ${JSON.stringify(provider)}, arenaScore: ${model.arenaScore},${deprecated ? " deprecated: true," : ""}${openrouterFields}${costField} },\n`;
     const entries = [...updated.matchAll(MODEL_ENTRY)];
     const insertion = entries.find((entry) => Number(entry.groups.score) < model.arenaScore);
     const index = insertion ? updated.lastIndexOf("\n", insertion.index) + 1 : updated.lastIndexOf("];\n");
@@ -517,18 +534,18 @@ function hfRowsFromPayload(payload, label) {
   return { rows, total: payload.num_rows_total };
 }
 
-function hfFilterUrl(category, offset) {
+function hfFilterUrl(dataset, category, offset) {
   const url = new URL(process.env.ARENA_UPDATER_HF_FILTER_URL ?? HF_FILTER_URL);
-  url.search = new URLSearchParams({ ...HF_DATASET, where: `"category"='${category}'`, offset: String(offset), length: String(HF_PAGE_LENGTH) }).toString();
+  url.search = new URLSearchParams({ ...dataset, where: `"category"='${category}'`, offset: String(offset), length: String(HF_PAGE_LENGTH) }).toString();
   return url;
 }
 
-async function fetchHfRows(category) {
+async function fetchHfRows(category, dataset = HF_DATASET) {
   const rows = [];
   let total;
   do {
-    const label = `Hugging Face ${category} page at offset ${rows.length}`;
-    const page = hfRowsFromPayload(await fetchJson(hfFilterUrl(category, rows.length)), label);
+    const label = `Hugging Face ${dataset.config}/${category} page at offset ${rows.length}`;
+    const page = hfRowsFromPayload(await fetchJson(hfFilterUrl(dataset, category, rows.length)), label);
     if (total !== undefined && page.total !== total) throw new Error("Hugging Face row total changed while paginating; rerun the update");
     total = page.total;
     if (total > HF_MAX_ROWS) throw new Error(`Hugging Face reports ${total} ${category} rows; refusing to read more than ${HF_MAX_ROWS}`);
@@ -536,6 +553,12 @@ async function fetchHfRows(category) {
     rows.push(...page.rows);
   } while (rows.length < total);
   return { rows, total };
+}
+
+// cost_per_task_p50 is published in the separate `agent` config (category `overall`).
+async function fetchHfCostRows() {
+  const { rows } = await fetchHfRows("overall", HF_AGENT_DATASET);
+  return rows;
 }
 
 function parseAgentLeaderboard(rows, category) {
@@ -574,7 +597,9 @@ async function loadAgentFeed(options, board) {
   }
   if (rows.length < total) throw new Error(`Incomplete Hugging Face payload: ${rows.length} of ${total} rows present; save every page before using --hf-json`);
   if (rows.length > total) throw new Error(`Hugging Face payload has ${rows.length} rows but num_rows_total is ${total}; refusing to guess which rows to keep`);
-  return { ...parseAgentLeaderboard(rows, board.category), source, total };
+  // Offline runs pass capability rows only, so cost data is skipped rather than fetched unexpectedly.
+  const costRows = options.hfJson ? [] : await fetchHfCostRows();
+  return { ...parseAgentLeaderboard(rows, board.category), source, total, costRows };
 }
 
 async function loadArenaFeed(options, board) {
@@ -640,7 +665,19 @@ async function main() {
     }
   }
   if (!bootstrap && resolvedScores.size < MIN_CREDIBLE_ROWS) throw new Error(`Matched only ${resolvedScores.size} repository models; refusing to update`);
-  const scoreUpdate = updateSource(bootstrap ? registrySkeleton(board, feed.snapshotDate) : registrySource, resolvedScores);
+  // cost_per_task_p50 joins by the same Arena name -> registry name resolution as scores.
+  const costByArenaName = new Map();
+  for (const row of feed.costRows ?? []) {
+    if (typeof row.model_name !== "string" || !row.model_name) throw new Error("Hugging Face agent cost row has no model_name");
+    const value = row.cost_per_task_p50;
+    costByArenaName.set(row.model_name, typeof value === "number" && Number.isFinite(value) ? value : null);
+  }
+  const resolvedCosts = new Map();
+  for (const [arenaName, value] of costByArenaName) {
+    const targetName = aliases[arenaName] ?? resolveRegistryName(arenaName);
+    if (targetName !== undefined && registry.has(targetName) && !resolvedCosts.has(targetName)) resolvedCosts.set(targetName, value);
+  }
+  const scoreUpdate = updateSource(bootstrap ? registrySkeleton(board, feed.snapshotDate) : registrySource, resolvedScores, resolvedCosts);
   const unmatchedArenaModels = [...arenaModels.values()].filter((model) => !matchedArenaNames.has(model.name));
   // Every leaderboard adds missing models under the same metadata/price gate.
   const additions = unmatchedArenaModels.map((model) => ({ ...model, arenaScore: Math.round(model.rating) }));
@@ -649,7 +686,7 @@ async function main() {
   const resolveListing = agent
     ? agentListingResolver({ catalog, reuseIndex: reuse.index, slugOverrides, pendingOpenRouterModels })
     : htmlListingResolver({ slugOverrides, pendingOpenRouterModels, deprecatedModels });
-  const modelUpdate = addModels(scoreUpdate.updated, additions, aliases, resolveListing);
+  const modelUpdate = addModels(scoreUpdate.updated, additions, aliases, resolveListing, costByArenaName);
   let updated = sortModels(modelUpdate.updated);
   if (feed.snapshotDate && board.snapshot) updated = updateSnapshotDate(updated, board.snapshot, feed.snapshotDate);
   if (board.bootstrap && !hasSnapshotMarkers(updated, board.snapshot)) throw new Error(`Generated registry lacks the "${board.snapshot.label}" comment or the ${board.snapshot.dateExport} export`);

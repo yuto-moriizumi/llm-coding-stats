@@ -1,21 +1,25 @@
 # LLM Coding Stats
 
-LLM の性能、価格、スループットを比較する Next.js アプリです。`/` では Code Arena、`/chat` では Text Arena Overall、`/agent/code` では Arena Agent Coding Index、`/agent/chat` では Arena Agent Chat Index のスコアと 1M tokens あたりの blended price を散布図で表示し、モデルを選択すると OpenRouter 上の provider endpoint ごとの価格と throughput も確認できます。
+LLM の性能、価格、スループットを比較する Next.js アプリです。`/` では Code Arena、`/chat` では Text Arena Overall のスコアと 1M tokens あたりの blended price を散布図で表示し、モデルを選択すると OpenRouter 上の provider endpoint ごとの価格と throughput も確認できます。`/agent/code` では Arena Agent Coding Index、`/agent/chat` では Arena Agent Chat Index のスコアと Cost per task を散布図で表示します（この 2 ページは OpenRouter を一切使いません）。
 
 ## Data Sources
 
-- `app/data/llm-models.ts`: モデル名、provider、OpenRouter slug、Arena Score、deprecated フラグを管理します。
+- `app/data/llm-models.ts`: モデル名、provider、OpenRouter slug、canonicalId、Arena Score、deprecated フラグを管理します。
 - `app/data/chat-models.ts`: Text Arena Overall のモデルとスコアを、Code Arena データとは独立して管理します。
-- `app/data/agent-code-models.ts`: Arena Agent Coding Index のモデルとスコアを管理します。
-- `app/data/agent-chat-models.ts`: Arena Agent Chat Index のモデルとスコアを管理します。
+- `app/data/agent-code-models.ts`: Arena Agent Coding Index のモデルとスコア、Cost per task を管理します。
+- `app/data/agent-chat-models.ts`: Arena Agent Chat Index のモデルとスコア、Cost per task を管理します。
 - `app/data/llm-definitions.ts`: モデル型、provider の表示設定、blended price 計算を管理します。
-- `app/data/opencode-go-models.ts`: OpenCode Go プランの対象モデルと、このリポジトリの OpenRouter slug との対応を管理します。
-- OpenRouter API: 価格と throughput を実行時に取得します。価格が取得できない場合は `0` として扱います。
+- `app/data/opencode-go-models.ts`: OpenCode Go プランの canonical id スナップショット（フォールバック用）と、models.dev が別スナップショットとして扱う同一モデルのエイリアスを管理します。
+- OpenRouter API: `/` と `/chat` の価格と throughput を実行時に取得します。価格が取得できない場合は `0` として扱います。
 - `app/lib/openrouter.ts`: OpenRouter API fetch と10分キャッシュを管理します。
+- `app/lib/opencode-go.ts`: ビルド/ISR 時に OpenCode Go の公式モデル一覧から canonical id を取得します。取得できない場合は models.dev の `opencode-go` プロバイダ、最後に `app/data/opencode-go-models.ts` のスナップショットへフォールバックします。
+- models.dev: `canonical_model_id` をモデル同一性の参照キー（`canonicalId`）として使います。`openrouterSlug` とは独立した名前空間で、OpenCode Go のプラン提供判定などに使います。
+- `scripts/backfill-canonical-ids.ts`: models.dev の `openrouter` プロバイダから `openrouterSlug` 経由で `canonicalId` を解決し、4 つのレジストリへ反映します（冪等）。
+- `scripts/backfill-agent-cost.ts`: Hugging Face の `agent` 分割から `cost_per_task_p50` を取得し、agent 2 つのレジストリへ `costPerTask` として反映します（冪等）。
 
-Arena Score は公開ベンチマークを元にした手動管理の値を含みます。価格と throughput は OpenRouter API の応答に依存するため、API 側の変更や一時的な失敗で欠損する場合があります。
+Arena Score は公開ベンチマークを元にした手動管理の値を含みます。`/` と `/chat` の価格と throughput は OpenRouter API の応答に依存するため、API 側の変更や一時的な失敗で欠損する場合があります。
 
-Agent の 2 ページは arena.ai の leaderboard ではなく、公式の Hugging Face データセット [`lmarena-ai/leaderboard-dataset`](https://huggingface.co/datasets/lmarena-ai/leaderboard-dataset)（CC-BY-4.0）の `agent_capability` / `latest` 分割を `category` で絞り込んだスナップショットです。`category=code` が `/agent/code`、`category=chat` が `/agent/chat` に対応します。
+Agent の 2 ページは arena.ai の leaderboard ではなく、公式の Hugging Face データセット [`lmarena-ai/leaderboard-dataset`](https://huggingface.co/datasets/lmarena-ai/leaderboard-dataset)（CC-BY-4.0）のスナップショットです。スコアは `agent_capability` / `latest` 分割を `category` で絞り込んだ値（`category=code` が `/agent/code`、`category=chat` が `/agent/chat`）で、Cost per task は同じデータセットの `agent` / `latest` 分割の `cost_per_task_p50`（USD per task, p50）をモデル名で突合した値です。`agent` 分割は `overall` カテゴリのみで、78 モデル中 10 モデルはコストが欠損しているためチャートに表示されません。
 
 ## Development
 
@@ -44,6 +48,8 @@ npm run typecheck      # Run TypeScript type checking
 npm run extract-models # Extract model names and scores from an HTML file
 npm run extract-models -- --write --target code # Update Code Arena data
 npm run extract-models -- --write --target chat # Update Text Arena data
+npx tsx scripts/backfill-canonical-ids.ts # Resolve canonicalId from models.dev
+npx tsx scripts/backfill-agent-cost.ts    # Refresh Cost per task for the agent registries
 ```
 
 `npm run extract-models` はデフォルトで `data.html` を読みます。別ファイルを使う場合はパスを渡します。
@@ -59,8 +65,10 @@ npm run extract-models -- ./path/to/text-arena.html --target chat
 
 1. `app/data/llm-models.ts` の `LLM_MODELS` にモデル、provider、Arena Score を追加または更新します。
 2. 価格や throughput を取得するモデルは、`app/data/llm-models.ts` のモデル定義に `openrouterSlug` を追加します。
-3. モデルの provider を追加する場合は、`app/data/llm-definitions.ts` の `Provider` 型、`PROVIDER_COLORS`、`PROVIDER_LABELS` も更新します。
-4. 変更後に検証コマンドを実行します。
+3. `openrouterSlug` を追加・変更したら `npx tsx scripts/backfill-canonical-ids.ts` を実行し、`canonicalId` を再解決します。
+4. agent のデータを更新したら `npx tsx scripts/backfill-agent-cost.ts` を実行し、`costPerTask` を反映します。
+5. モデルの provider を追加する場合は、`app/data/llm-definitions.ts` の `Provider` 型、`PROVIDER_COLORS`、`PROVIDER_LABELS` も更新します。
+6. 変更後に検証コマンドを実行します。
 
 ```bash
 npm run typecheck
@@ -71,8 +79,8 @@ npm run build
 ## Notes
 
 - このアプリは Next.js App Router と Recharts を使っています。
-- OpenRouter の価格と throughput は 10分間キャッシュされます。
-- 価格ゼロのモデルは、価格軸の表示や Pareto 計算から除外される場合があります。
-- `/agent/code` と `/agent/chat` は散布図のみの表示です。OpenRouter の価格付きリスティングが検証できないモデル（`openrouterStatus: "pending"`）はチャートに表示されません。
-- 「OpenCode Go」フィルターを有効にすると、OpenCode Go プランで提供されるモデルだけに絞り込みます。対象モデルは `https://opencode.ai/inference/go/v1/models` のスナップショット（2026-12-05 時点）で、OpenRouter slug へ明示的に対応付けています。プランのモデル一覧は変更されるため、追随更新が必要です。
+- `/` と `/chat` の OpenRouter の価格と throughput は 10分間キャッシュされます。
+- `/` と `/chat` では、価格ゼロのモデルは価格軸の表示や Pareto 計算から除外される場合があります。
+- `/agent/code` と `/agent/chat` は散布図のみで、OpenRouter の API・価格・throughput・provider endpoint チャートは使いません。`costPerTask` を持たないモデルはチャートに表示されません。「OpenCode Go」フィルターは `canonicalId` 判定なので、これらのページでも OpenRouter なしで動作します。
+- 「OpenCode Go」フィルターを有効にすると、OpenCode Go プランで提供されるモデルだけに絞り込みます。判定は models.dev の canonical id（`canonicalId`）で行い、OpenRouter には依存しません。ビルド/ISR 時に `https://opencode.ai/inference/go/v1/models` の `canonical_id` を取得し、取得できない場合は models.dev の `opencode-go` プロバイダ、最後にスナップショット（2026-12-05 時点）へフォールバックします。`canonicalId` を持たないエントリは一致しません。models.dev が別スナップショットとして扱う同一モデルは `OPENCODE_GO_CANONICAL_ID_ALIASES` で明示的に対応付けています（現状は `alibaba/qwen3.8-max` → `alibaba/qwen3.8-max-0902` のみ）。
 - `AGENTS.md` の指示通り、Next.js の挙動を確認する場合は `node_modules/next/dist/docs/` のローカルドキュメントを参照してください。
