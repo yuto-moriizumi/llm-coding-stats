@@ -72,7 +72,7 @@ export default async function LeaderboardPage({
               {description}
               <span className="ml-1 text-gray-600">
                 {isAgent
-                  ? "(cost per task from Hugging Face lmarena-ai/leaderboard-dataset, config agent, cost_per_task_p50)"
+                  ? "(cost / time per task from the Arena Agent leaderboard)"
                   : "(throughput & prices from OpenRouter, 10min cache)"}
               </span>
             </p>
@@ -128,7 +128,7 @@ export default async function LeaderboardPage({
             </a>{" "}
             snapshot from {snapshotDate}.{" "}
             {isAgent
-              ? "Cost per task is cost_per_task_p50 from Hugging Face lmarena-ai/leaderboard-dataset (config: agent)."
+              ? "Cost per task is cost_per_task_p50 (Hugging Face, config: agent); Time per task (P50, min) is the Arena Agent leaderboard's Time per task column."
               : "Prices and throughput are from OpenRouter and refreshed every 10 minutes."}
           </p>
         </div>
