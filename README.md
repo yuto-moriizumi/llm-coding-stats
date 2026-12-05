@@ -9,6 +9,7 @@ LLM の性能、価格、スループットを比較する Next.js アプリで�
 - `app/data/agent-code-models.ts`: Arena Agent Coding Index のモデルとスコアを管理します。
 - `app/data/agent-chat-models.ts`: Arena Agent Chat Index のモデルとスコアを管理します。
 - `app/data/llm-definitions.ts`: モデル型、provider の表示設定、blended price 計算を管理します。
+- `app/data/opencode-go-models.ts`: OpenCode Go プランの対象モデルと、このリポジトリの OpenRouter slug との対応を管理します。
 - OpenRouter API: 価格と throughput を実行時に取得します。価格が取得できない場合は `0` として扱います。
 - `app/lib/openrouter.ts`: OpenRouter API fetch と10分キャッシュを管理します。
 
@@ -73,4 +74,5 @@ npm run build
 - OpenRouter の価格と throughput は 10分間キャッシュされます。
 - 価格ゼロのモデルは、価格軸の表示や Pareto 計算から除外される場合があります。
 - `/agent/code` と `/agent/chat` は散布図のみの表示です。OpenRouter の価格付きリスティングが検証できないモデル（`openrouterStatus: "pending"`）はチャートに表示されません。
+- 「OpenCode Go」フィルターを有効にすると、OpenCode Go プランで提供されるモデルだけに絞り込みます。対象モデルは `https://opencode.ai/inference/go/v1/models` のスナップショット（2026-12-05 時点）で、OpenRouter slug へ明示的に対応付けています。プランのモデル一覧は変更されるため、追随更新が必要です。
 - `AGENTS.md` の指示通り、Next.js の挙動を確認する場合は `node_modules/next/dist/docs/` のローカルドキュメントを参照してください。
