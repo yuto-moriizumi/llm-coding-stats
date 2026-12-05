@@ -2,7 +2,7 @@
 # If the rule is not configured, this workflow will merge every pull request opened by dependabot even if tests fails.
 # Don't forget to configure it!
 name: AutoMerge
-on: pull_request_target
+on: pull_request
 
 permissions:
   pull-requests: write
@@ -11,7 +11,7 @@ permissions:
 jobs:
   dependabot:
     runs-on: ubuntu-latest
-    if: ${{github.actor == 'dependabot[bot]'}}
+    if: github.event.pull_request.user.login == 'dependabot[bot]'
     steps:
       - name: Enable auto-merge for Dependabot PRs
         run: gh pr merge --auto --merge "$PR_URL"
