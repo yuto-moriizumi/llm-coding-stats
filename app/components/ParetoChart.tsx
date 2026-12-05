@@ -24,9 +24,11 @@ import {
 /**
  * Which metric drives the x axis.
  * - "price": OpenRouter blended token price (default, used by / and /chat)
- * - "cost": raw Cost per task from the agent dataset (used by /agent/*)
+ * - "cost": raw Cost per task (USD, p50) from the agent dataset (used by /agent/*)
+ * - "time": Time per task (P50, minutes) from the Arena agent leaderboard
+ *   (used by /agent/*, toggled against "cost")
  */
-export type ChartMode = "price" | "cost";
+export type ChartMode = "price" | "cost" | "time";
 
 interface ParetoChartProps {
   models: LLMModel[];
@@ -99,6 +101,19 @@ function formatCostDetail(cost: number): string {
   return `$${Number(cost.toPrecision(2))}`;
 }
 
+/**
+ * Time per task (P50) is stored in minutes and spans ~0.4–41 min. Keep the
+ * log-axis ticks short: 0.5 -> "0.5", 1.1 -> "1.1", 20 -> "20".
+ */
+function formatTime(minutes: number): string {
+  return `${Number(minutes.toPrecision(2))}`;
+}
+
+/** Full value for tooltips; sub-minute values are shown in seconds. */
+function formatTimeDetail(minutes: number): string {
+  return minutes < 1 ? `${Math.round(minutes * 60)} s` : `${minutes} min`;
+}
+
 /** Log-scale ticks at 1/2/5 × powers of ten, clipped to the domain. */
 function generateLogTicks(min: number, max: number): number[] {
   if (!(min > 0) || !(max > min)) return [min, max].filter((v) => v > 0);
@@ -131,15 +146,20 @@ function CustomTooltip({
   if (!active || !hoveredModel) return null;
 
   const isCost = mode === "cost";
+  const isTime = mode === "time";
   const cost = hoveredModel.costPerTask;
   const costLabel = cost == null ? "N/A" : formatCostDetail(cost);
+  const time = hoveredModel.timePerTask;
+  const timeLabel = time == null ? "N/A" : formatTimeDetail(time);
 
   return (
     <div className="rounded-lg border border-white/10 bg-gray-900/95 px-3 py-2 text-xs shadow-xl backdrop-blur-sm">
       <div className="mb-2 font-medium text-gray-100">
         {isCost
           ? `${hoveredModel.name} — ${costLabel}/task`
-          : `${hoveredModel.name} — $${blendedPrice(hoveredModel, priceRatio).toFixed(2)}/1M`}
+          : isTime
+            ? `${hoveredModel.name} — ${timeLabel}/task`
+            : `${hoveredModel.name} — $${blendedPrice(hoveredModel, priceRatio).toFixed(2)}/1M`}
         {hoveredModel.deprecated && (
           <span className="ml-2 rounded bg-red-500/20 px-1.5 py-0.5 text-[10px] text-red-400">
             Deprecated
@@ -154,6 +174,10 @@ function CustomTooltip({
         {isCost ? (
           <span>
             <span className="text-gray-300">Cost per task:</span> {costLabel}
+          </span>
+        ) : isTime ? (
+          <span>
+            <span className="text-gray-300">Time per task:</span> {timeLabel}
           </span>
         ) : (
           <>
@@ -324,6 +348,15 @@ export default function ParetoChart({
     y2: number;
   } | null>(null);
 
+  // Switching the x-axis metric changes its units (USD/task vs tokens/task),
+  // so a zoom domain from the previous mode would be meaningless. Adjust state
+  // during render (not in an effect) so filters survive the toggle.
+  const [prevMode, setPrevMode] = useState(mode);
+  if (prevMode !== mode) {
+    setPrevMode(mode);
+    setZoomDomain(null);
+  }
+
   // Track container size with ResizeObserver
   useEffect(() => {
     const el = containerRef.current;
@@ -363,22 +396,27 @@ export default function ParetoChart({
     [openCodeGoCanonicalIds],
   );
 
-  // The x metric: raw Cost per task (agent pages) or blended token price.
+  // The x metric: raw Cost per task / Time per task (agent pages) or blended token price.
   const getX = useCallback(
     (model: LLMModel): number | null =>
       mode === "cost"
         ? (model.costPerTask ?? null)
-        : blendedPrice(model, priceRatio),
+        : mode === "time"
+          ? (model.timePerTask ?? null)
+          : blendedPrice(model, priceRatio),
     [mode, priceRatio],
   );
 
   // Models that can appear on the chart: cost mode drops entries without a
-  // costPerTask; price mode drops entries with no token pricing ($0).
+  // costPerTask; time mode drops entries without a timePerTask; price mode
+  // drops entries with no token pricing ($0).
   const eligibleModels = useMemo(
     () =>
       mode === "cost"
         ? models.filter((m) => m.costPerTask != null)
-        : models.filter((m) => m.inputPrice > 0 || m.outputPrice > 0),
+        : mode === "time"
+          ? models.filter((m) => m.timePerTask != null)
+          : models.filter((m) => m.inputPrice > 0 || m.outputPrice > 0),
     [models, mode],
   );
 
@@ -431,9 +469,12 @@ export default function ParetoChart({
     return { priceMin: min * 0.95, priceMax: max * 1.05 };
   }, [filteredModels, getX]);
 
-  // Log ticks for the cost axis (spans ~3 decades: 0.0118 → 21.66 USD/task)
-  const costTicks = useMemo(
-    () => (mode === "cost" ? generateLogTicks(priceMin, priceMax) : []),
+  // Log ticks for the cost / time axes (both span multiple decades)
+  const logTicks = useMemo(
+    () =>
+      mode === "cost" || mode === "time"
+        ? generateLogTicks(priceMin, priceMax)
+        : [],
     [mode, priceMin, priceMax],
   );
 
@@ -469,7 +510,9 @@ export default function ParetoChart({
     const eligible =
       mode === "cost"
         ? models.filter((m) => m.costPerTask != null)
-        : models.filter((m) => m.inputPrice > 0 || m.outputPrice > 0);
+        : mode === "time"
+          ? models.filter((m) => m.timePerTask != null)
+          : models.filter((m) => m.inputPrice > 0 || m.outputPrice > 0);
     const visibleNames = new Set(filteredModels.map((m) => m.name));
     return eligible.map((model) => {
       if (!visibleNames.has(model.name)) {
@@ -791,7 +834,9 @@ export default function ParetoChart({
   return (
     <div className="flex min-w-0 flex-1 flex-col p-2 sm:p-2">
       {/* Provider filter chips */}
-      <div className="mb-3 flex flex-wrap gap-1.5">
+      <div
+        className={`mb-3 flex flex-wrap gap-1.5${mode !== "price" ? " pr-[7.5rem]" : ""}`}
+      >
         {providers.map((provider) => {
           const active = selectedProviders.size === 0 || selectedProviders.has(provider);
           return (
@@ -964,15 +1009,25 @@ export default function ParetoChart({
                   dataKey="x"
                   scale="log"
                   domain={[xDomain[0], xDomain[1]]}
-                  ticks={mode === "cost" ? costTicks : undefined}
-                  tickFormatter={mode === "cost" ? formatCost : formatPrice}
+                  ticks={
+                    mode === "cost" || mode === "time" ? logTicks : undefined
+                  }
+                  tickFormatter={
+                    mode === "cost"
+                      ? formatCost
+                      : mode === "time"
+                        ? formatTime
+                        : formatPrice
+                  }
                   tick={{ fill: "#eeeef0", fontSize: 13 }}
                   stroke="rgba(255,255,255,0.2)"
                   label={{
                     value:
                       mode === "cost"
                         ? "Cost per task (USD, p50)"
-                        : `Blended price per 1M tokens (${priceRatio}:1 Ratio)`,
+                        : mode === "time"
+                          ? "Time per task (P50, min)"
+                          : `Blended price per 1M tokens (${priceRatio}:1 Ratio)`,
                     position: "insideBottom",
                     offset: -10,
                     fill: "#9ca3af",

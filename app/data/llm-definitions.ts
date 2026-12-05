@@ -17,6 +17,8 @@ interface LLMModelFields {
   canonicalId?: string;
   /** Agent leaderboard の Cost per task（USD/task, p50）。agent ページ専用。 */
   costPerTask?: number;
+  /** Agent leaderboard の Time per task (P50)（分）。Time パレート図で使用。 */
+  timePerTask?: number;
 }
 
 type OpenRouterListing =
