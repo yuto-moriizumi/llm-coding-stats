@@ -14,8 +14,6 @@ import { resolve } from "node:path";
 
 const ROOT = resolve(process.cwd());
 const REGISTRIES = [
-  "app/data/llm-models.ts",
-  "app/data/chat-models.ts",
   "app/data/agent-code-models.ts",
   "app/data/agent-chat-models.ts",
 ] as const;

@@ -2,22 +2,8 @@ interface LLMModelFields {
   name: string;
   provider: Provider;
   arenaScore: number;
-  /** Input price per 1M tokens (USD) */
-  inputPrice: number;
-  /** Output price per 1M tokens (USD) */
-  outputPrice: number;
-  /** Throughput (tokens per second) - optional, not always available */
-  throughput?: number;
-  /** Historical/retired entry hidden by default; unrelated to OpenRouter listing status. */
-  deprecated?: boolean;
-  /**
-   * models.dev の canonical_model_id（例: "zhipuai/glm-5.3"）。
-   * OpenRouter slug とは独立したモデル同一性で、OpenCode Go のプラン提供判定などに使う。
-   */
   canonicalId?: string;
-  /** Agent leaderboard の Cost per task（USD/task, p50）。agent ページ専用。 */
   costPerTask?: number;
-  /** Agent leaderboard の Time per task (P50)（分）。Time パレート図で使用。 */
   timePerTask?: number;
 }
 
@@ -26,10 +12,7 @@ type OpenRouterListing =
   | { openrouterSlug?: never; openrouterStatus: "pending" };
 
 export type LLMModel = LLMModelFields & OpenRouterListing;
-
-/** Static model metadata; pricing is populated from OpenRouter at runtime. */
-export type LLMModelDefinition =
-  Omit<LLMModelFields, "inputPrice" | "outputPrice"> & OpenRouterListing;
+export type LLMModelDefinition = LLMModelFields & OpenRouterListing;
 
 export type Provider =
   | "anthropic"
@@ -101,11 +84,3 @@ export const PROVIDER_LABELS: Record<Provider, string> = {
   bytedance: "ByteDance",
   other: "Other",
 };
-
-/**
- * Blended price = (inputPrice * inputRatio + outputPrice * 1) / (inputRatio + 1)
- * inputRatio defaults to 3 (3:1 input:output ratio per 1M tokens).
- */
-export function blendedPrice(model: LLMModel, inputRatio: number = 3): number {
-  return (model.inputPrice * inputRatio + model.outputPrice * 1) / (inputRatio + 1);
-}

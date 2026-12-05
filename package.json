@@ -6,7 +6,6 @@
     "dev": "next dev",
     "build": "next build",
     "start": "next start",
-    "extract-models": "tsx scripts/extract-models.ts",
     "lint": "eslint",
     "typecheck": "tsc --noEmit",
     "prepare": "husky"

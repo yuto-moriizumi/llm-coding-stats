@@ -1,5 +1,3 @@
-import type { LLMModel } from "./llm-definitions";
-
 /**
  * OpenCode Go subscription catalog — canonical model ids.
  *
@@ -64,30 +62,3 @@ export const OPENCODE_GO_CANONICAL_ID_ALIASES: Readonly<
 > = {
   "alibaba/qwen3.8-max": ["alibaba/qwen3.8-max-0902"],
 };
-
-/** Every canonical id this catalog can match, aliases expanded. */
-function matchableCanonicalIds(): Set<string> {
-  const ids = new Set<string>();
-  for (const canonicalId of OPENCODE_GO_CANONICAL_IDS) {
-    ids.add(canonicalId);
-    for (const alias of OPENCODE_GO_CANONICAL_ID_ALIASES[canonicalId] ?? []) {
-      ids.add(alias);
-    }
-  }
-  return ids;
-}
-
-const OPENCODE_GO_CANONICAL_ID_SET = matchableCanonicalIds();
-
-/**
- * Whether a registry model is served by the OpenCode Go plan, matched by
- * models.dev canonical id. Models without a canonical id never match.
- */
-export function isOpenCodeGoModel(
-  model: Pick<LLMModel, "canonicalId">,
-): boolean {
-  return (
-    model.canonicalId != null &&
-    OPENCODE_GO_CANONICAL_ID_SET.has(model.canonicalId)
-  );
-}
