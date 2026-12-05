@@ -14,7 +14,7 @@ const geistMono = Geist_Mono({
 
 export const metadata: Metadata = {
   title: "LLM Performance Stats",
-  description: "LLM performance comparison - Arena Score vs price",
+  description: "LLM agent performance comparison - Arena Score vs cost / time per task",
 };
 
 export default function RootLayout({
