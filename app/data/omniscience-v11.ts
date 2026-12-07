@@ -24,6 +24,8 @@ export const OMNISCIENCE_V11_NET_SCORES: Record<string, number> = {
   "muse-wonder-max": 25.1,
   "ergo": 19.07,
   "glm-5.4-max": 17.2,
+  "glm-5.3-max": 6,
+  "mimo-v2.6-pro": -4,
   "minimax-m4": 16.4,
   "inkling-2-small": 16.1,
   "muse-ember-max": 7.37,
