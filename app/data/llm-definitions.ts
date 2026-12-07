@@ -5,6 +5,7 @@ interface LLMModelFields {
   canonicalId?: string;
   costPerTask?: number;
   timePerTask?: number;
+  omniscienceScore?: number;
 }
 
 type OpenRouterListing =

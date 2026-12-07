@@ -2,6 +2,7 @@ import Link from "next/link";
 import ChartSection from "./ChartSection";
 import type { LLMModel, LLMModelDefinition } from "../data/llm-definitions";
 import { fetchOpenCodeGoCatalog } from "../lib/opencode-go";
+import { OMNISCIENCE_V11_NET_SCORES } from "../data/omniscience-v11";
 
 interface LeaderboardPageProps {
   models: readonly LLMModelDefinition[];
@@ -59,7 +60,10 @@ export default async function LeaderboardPage({
 
       <main className="flex w-full flex-1 flex-col px-4 py-2">
         <ChartSection
-          models={definitions as LLMModel[]}
+          models={definitions.map((model) => ({
+            ...model,
+            omniscienceScore: OMNISCIENCE_V11_NET_SCORES[model.name],
+          })) as LLMModel[]}
           openCodeGoCanonicalIds={openCodeGoCatalog.canonicalIds}
         />
       </main>

@@ -19,6 +19,8 @@ import {
   type Provider,
 } from "../data/llm-definitions";
 
+const OMNISCIENCE_THRESHOLDS = [0, 10, 20, 30, 40, 50];
+
 // ── Props ────────────────────────────────────────────────────
 /**
  * Which metric drives the x axis.
@@ -282,6 +284,7 @@ export default function ParetoChart({
     new Set(),
   );
   const [openCodeGoOnly, setOpenCodeGoOnly] = useState<boolean>(false);
+  const [minOmniscience, setMinOmniscience] = useState<number | null>(null);
 
   // ── Zoom state ──
   const [zoomDomain, setZoomDomain] = useState<{
@@ -368,7 +371,7 @@ export default function ParetoChart({
     [models, mode],
   );
 
-  // Filter models by selected providers and OpenCode Go plan.
+  // Filter models by selected providers, OpenCode Go plan, and Omniscience score.
   const filteredModels = useMemo(() => {
     let result = selectedProviders.size === 0
       ? eligibleModels
@@ -378,8 +381,13 @@ export default function ParetoChart({
         (m) => m.canonicalId != null && openCodeGoCanonicalIdSet.has(m.canonicalId),
       );
     }
+    if (minOmniscience != null) {
+      result = result.filter(
+        (m) => m.omniscienceScore != null && m.omniscienceScore >= minOmniscience,
+      );
+    }
     return result;
-  }, [eligibleModels, selectedProviders, openCodeGoOnly, openCodeGoCanonicalIdSet]);
+  }, [eligibleModels, selectedProviders, openCodeGoOnly, openCodeGoCanonicalIdSet, minOmniscience]);
 
   // Compute pareto frontier
   const paretoFrontier = useMemo(
@@ -805,6 +813,26 @@ export default function ParetoChart({
           />
           OpenCode Go
         </button>
+      </div>
+
+      {/* Omniscience v1.1 net score filter */}
+      <div className="mb-3 flex flex-wrap items-center gap-2">
+        <span className="text-sm font-medium text-gray-400">Omniscience v1.1:</span>
+        <select
+          value={minOmniscience ?? ""}
+          onChange={(e) =>
+            setMinOmniscience(e.target.value === "" ? null : Number(e.target.value))
+          }
+          aria-label="Minimum AA-Omniscience v1.1 net score"
+          className="rounded-md border border-white/10 bg-[#0e0e0e] px-2 py-1 text-sm text-gray-200"
+        >
+          <option value="">All scores</option>
+          {OMNISCIENCE_THRESHOLDS.map((threshold) => (
+            <option key={threshold} value={threshold}>
+              Net score ≥ {threshold}
+            </option>
+          ))}
+        </select>
       </div>
 
       {/* Zoom controls */}
