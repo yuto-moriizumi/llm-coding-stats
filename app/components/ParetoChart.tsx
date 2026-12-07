@@ -390,7 +390,7 @@ export default function ParetoChart({
     }
     if (minOmniscience != null) {
       result = result.filter(
-        (m) => m.omniscienceScore != null && m.omniscienceScore >= minOmniscience,
+        (m) => m.omniscienceScore == null || m.omniscienceScore >= minOmniscience,
       );
     }
     return result;
