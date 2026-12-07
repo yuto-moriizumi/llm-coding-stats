@@ -1,118 +1,119 @@
 ---
 name: update-arena-code-data
-description: Fetch current Arena Code/WebDev and Text/Chat leaderboard data from arena.ai and update both llm-coding-stats registries by default. Use when asked to refresh, sync, compare, or validate Arena scores; limit to one registry only when the user specifies Code or Chat. The Agent Code and Agent Chat boards are opt-in (Hugging Face mirror); run them only when the user names them.
+description: Refresh the Arena Agent Code and Agent Chat leaderboard scores (Hugging Face mirror) in llm-coding-stats, add newly ranked models, and look up their AA-Omniscience v1.1 net scores. Use when asked to refresh, sync, compare, or validate Agent Code / Agent Chat scores or Omniscience values. Code and Chat (non-agent) leaderboards were retired in #160 and are no longer supported.
 ---
 
-# Update Arena Code and Chat Data
+# Update Arena Agent Data
 
 Fetch and update leaderboard scores with the bundled deterministic script. Do not copy scores manually from rendered page text.
 
-Code and Chat use the same update behavior: update existing scores, add newly ranked models after identity/price validation, and autonomously repair incorrect mappings. Only the Arena source and destination registry differ. The agent boards (`agent-code`, `agent-chat`) follow the same repair loop but have their own source and bootstrap rules; see "Agent leaderboards" below.
+## Scope
 
-An invocation without a leaderboard selection (including `$update-arena-code-data` alone) targets **both Code and Chat**. Limit the workflow to one leaderboard only when the user explicitly selects it by name, source URL, or registry path. Run the workflow separately for each selected leaderboard, always passing `--leaderboard code` or `--leaderboard chat`. The helper's legacy no-flag Code default is not the skill's default scope. Never copy Code scores into Chat or report overall completion when only one of the two selected leaderboards has been checked.
+- Active boards: `agent-code` → `app/data/agent-code-models.ts`, `agent-chat` → `app/data/agent-chat-models.ts`.
+- Retired: the non-agent Code (WebDev) and Chat (Text) boards. Their registries were removed in #160. The script rejects `--leaderboard code` and `--leaderboard chat`. Do not revive them.
+- An invocation without a board selection targets **both** `agent-code` and `agent-chat`. Run each board separately with `--leaderboard`. Never copy scores between boards. Never report overall completion when only one board was checked.
+- The script's default is `agent-code`, so always pass `--leaderboard` explicitly.
 
-## Resolve visibility failures autonomously
+## Sources
 
-The app uses a model's `openrouterSlug` to fetch OpenRouter data. An explicit `openrouterStatus: "pending"` means the model is active in Arena but does not yet have a verified OpenRouter listing; it appears in the pending list rather than the price chart. This is separate from `deprecated`, which marks a historical/retired model hidden by default.
-
-Every dry run and write validates **all listed nondeprecated entries in the resulting registry**, including unchanged and unmatched existing entries, against the OpenRouter catalog. IDs must exist and prompt/completion prices must be finite, nonnegative, and leave at least one positive price after the app's per-million conversion and cent rounding. Entries explicitly marked pending must omit `openrouterSlug`; the updater skips OpenRouter checks for these entries and reports their count separately. The pending list is an intentional state, not a way to bypass a failed or incorrect mapping. A validation failure prevents that script invocation from writing; it is a repair queue for the agent, **not a reason to end the task or immediately ask the user**. Keep the validation gate enabled while resolving the findings.
-
-When a refresh is requested, resolving confirmed bad OpenRouter mappings in the selected registry is part of completing it. Do not request separate approval for each evidence-backed slug repair. For a read-only comparison or validation request, research and propose the repairs without writing them.
-
-For each reported visibility failure:
-
-1. Fetch the current OpenRouter `/api/v1/models` catalog and identify candidates by organization, model family, display name, and version. Check existing reviewed overrides first. Normalize punctuation or strip dates/reasoning suffixes for **candidate discovery only**, not as proof of identity.
-2. Inspect the candidate's OpenRouter model page and metadata, the Arena model's linked source, and official provider model/API documentation as needed. Verify that it is the same underlying model/version. A reasoning-effort or harness label may legitimately map to a base API ID; dated releases require evidence that the undated ID serves that release. Do not substitute a different generation, smaller model, batch variant, or latest alias merely because it has a price. Explicit user-selected mappings, including the initial Fable and Qwen overrides, are already identity decisions; still revalidate availability and price.
-3. When identity is established, repair existing entries' `openrouterSlug` directly and record exceptional mappings in `references/openrouter-slugs.json` (Arena display name → exact OpenRouter ID) for future additions. Overrides do not silently rewrite existing entries. Preserve Arena names, provider, deprecation flags, and other metadata. Include the supporting source URLs and reasoning in the completion report; catalog existence alone proves availability, not identity.
-4. Re-run the dry run after the repair batch. Continue researching and repairing the remaining findings, including pre-existing ones; do not finish with only a blocker count when there are still untried relevant sources. On transient API errors, retry up to two times with short backoff, then try the official model page/endpoint for diagnosis. A saved catalog can support diagnosis but cannot replace live validation before completion.
-5. For a newly ranked model whose Arena identity is established but which has no verified priced OpenRouter listing after checking the catalog, candidate pages, and official provider sources, add its Arena display name to `references/openrouter-pending.json`. The updater then adds it with `openrouterStatus: "pending"` and no slug. Never use this state for a model with a broken slug, an unverified identity, or merely inconvenient pricing. When a priced OpenRouter entry becomes verifiable, add/confirm its slug override and remove its name from the pending list; the updater will then validate it normally.
-6. When all listed entries pass validation, apply the score update, rerun live validation, and run the repository checks. If a new failure appears, return to the repair loop. The deterministic script checks and writes; the agent performs evidence-based identity research and repairs.
-
-Escalate only after the catalog, candidate model pages, and relevant official sources have been checked and no verified priced mapping can be established, sources conflict, or the API remains unavailable after bounded retries. Report the exact unresolved models, candidates and evidence examined, repairs already made, and the remaining decision. Do not spin on unchanged evidence or claim a successful refresh. Never fabricate prices, delete models, mark them deprecated, disable validation, or alter application pricing/UI behavior just to pass the gate. Such changes require a separate user decision.
+- Scores and costs: the Hugging Face dataset `lmarena-ai/leaderboard-dataset` (CC-BY-4.0), read through `https://datasets-server.huggingface.co/filter`. Config `agent_capability` (scores) and `agent` (`cost_per_task_p50`), split `latest`. Filter by `category` (`code` or `chat`) and page 100 rows at a time until `num_rows_total` is reached.
+- arena.ai pages are reference links only. arena.ai blocks automated access and its terms forbid scraping. Never fetch them.
+- Attribution must be kept when republishing scores, for example: "Agent leaderboard scores © Arena (lmarena-ai), via the lmarena-ai/leaderboard-dataset Hugging Face dataset, CC-BY-4.0. Filtered and mapped for this app."
+- AA-Omniscience values come from artificialanalysis.ai. See "AA-Omniscience" below.
 
 ## Workflow
 
-1. Locate the repository root and select both leaderboards unless the user explicitly limits the request:
-   - `code` reads `/leaderboard/code/webdev` and targets `app/data/llm-models.ts`. The aggregate `/leaderboard/code` view currently renders an empty shell; WebDev carries the same model set (including the Codex-harness variants) and is the data source.
-   - `chat` reads `/leaderboard/text` Overall scores and targets `app/data/chat-models.ts`.
-2. Confirm the target registry contains entries with `name` and `arenaScore`, then run a dry run first:
+1. Confirm the repository root and run a dry run for each board:
 
    ```bash
-   node <skill-dir>/scripts/update-arena-code-data.mjs --repo <repo-root> --leaderboard code
-   node <skill-dir>/scripts/update-arena-code-data.mjs --repo <repo-root> --leaderboard chat
+   node <skill-dir>/scripts/update-arena-code-data.mjs --repo <repo-root> --leaderboard agent-code
+   node <skill-dir>/scripts/update-arena-code-data.mjs --repo <repo-root> --leaderboard agent-chat
    ```
 
-3. Review score changes and every proposed new model. Treat these conditions as blockers before writing:
-   - zero parsed leaderboard rows;
-   - fewer than 20 matched repository models;
-   - an incorrect organization-to-provider mapping or OpenRouter slug inference;
-   - unexpected aliases or multiple source names mapping to one target;
-   - a large score movement that appears inconsistent with the current leaderboard.
-   - any chart visibility finding for a listed model: enter the autonomous repair loop above, then retry rather than ending the task.
-4. In both `code` and `chat` modes, add every Arena model absent from the selected registry after its provider and identity are verified. If it has no priced OpenRouter listing after the research in step 5 above, record it in `references/openrouter-pending.json`; do not skip it or invent a slug/price.
-5. Arena now publishes human-friendly `modelDisplayName` values ("Claude Opus 4.6 (High)") while the registries keep slug-style names; the updater matches them by normalized comparison (punctuation, casing, dots and qualifier order). If an Arena rename still does not resolve, update `references/model-aliases.json`, then rerun the dry run. Map Arena's current `modelDisplayName` to the repository's existing `name`. Remove aliases once the registry uses Arena's current name. Do not use aliases to merge genuinely different model variants. New additions get a slug-style repository name derived from the display name.
-6. Apply the update only after the dry run is credible:
+2. Review the output. Treat these as blockers before writing:
+   - fewer than 20 category rows, or an incomplete payload;
+   - any row without a finite `index_score`, or rows that disagree on `leaderboard_publish_date`;
+   - an incorrect organization-to-provider mapping or an incorrect OpenRouter slug inference;
+   - unexpected aliases, or several source names mapping to one target;
+   - a large score movement that looks inconsistent with the leaderboard;
+   - any chart visibility finding for a listed model. Enter the repair loop below and retry. Do not end the task or ask the user at this point.
+3. Apply the update only after the dry run is credible:
 
    ```bash
-   node <skill-dir>/scripts/update-arena-code-data.mjs --repo <repo-root> --leaderboard code --write
-   node <skill-dir>/scripts/update-arena-code-data.mjs --repo <repo-root> --leaderboard chat --write
+   node <skill-dir>/scripts/update-arena-code-data.mjs --repo <repo-root> --leaderboard agent-code --write
+   node <skill-dir>/scripts/update-arena-code-data.mjs --repo <repo-root> --leaderboard agent-chat --write
    ```
 
-7. Inspect the diff. Confirm existing entries changed only in `arenaScore` (plus evidence-backed slug corrections/status transitions), new entries contain verified metadata, pending entries have no slug, and model order remains descending by score. Rerun the dry run against live OpenRouter data after writing; resolve new availability findings through the same repair loop. When a running app is available, also check the new and repaired models in the default Code/Chat view, including the OpenRouter-pending list. The price gate does not guarantee future API availability, deployment freshness, or visibility under user-selected filters.
-8. Run repository checks, preferring documented commands. For this repository run:
+4. Inspect the diff. Existing entries should change only in `arenaScore` (plus evidence-backed slug corrections or pending transitions). New entries need verified metadata. Pending entries must have no slug. The list stays sorted by score, descending.
+5. If the script prints `AA-Omniscience lookup needed for new models: ...` with one or more names, complete the AA-Omniscience step below for those models.
+6. Rerun the dry run against live OpenRouter data after writing. Resolve any new findings through the repair loop.
+7. Run the repository checks:
 
    ```bash
    npm run typecheck
    npm run lint
    ```
 
-9. For each selected leaderboard, report the date/vote cutoff when available, parsed row count, matched count, changed count, added models and verified mappings, unmatched repository models, chart visibility counts/blockers, and verification results. If either leaderboard remains unresolved, report partial completion and its exact outstanding findings. Distinguish catalog validation from actual browser verification.
+8. Report for each board: the publish date, parsed row count, matched count, changed count, added models with verified mappings, unmatched repository models, pending entries, visibility results, and the Omniscience lookups. Distinguish catalog validation from browser verification.
 
-## Agent leaderboards (Hugging Face source)
+## OpenRouter validation and repair loop
 
-`agent-code` and `agent-chat` cover Arena's agent boards. They are opt-in: run them only when the user names them, and never fold them into the default Code/Chat scope.
+The app uses each model's `openrouterSlug` to fetch OpenRouter data. An explicit `openrouterStatus: "pending"` means the model is active on Arena but has no verified OpenRouter listing yet. It is separate from `deprecated`, which marks a retired model.
 
-- `agent-code` → `app/data/agent-code-models.ts` (exports `AGENT_CODE_MODELS` and `AGENT_CODE_SNAPSHOT_DATE`; header `Agent Coding Index snapshot`).
-- `agent-chat` → `app/data/agent-chat-models.ts` (exports `AGENT_CHAT_MODELS` and `AGENT_CHAT_SNAPSHOT_DATE`; header `Agent Chat Index snapshot`).
-- Reference pages are `https://arena.ai/leaderboard/agent/code` and `https://arena.ai/leaderboard/agent/chat`. Do not fetch them: arena.ai blocks automated access and its terms forbid scraping.
-- Data source: the Hugging Face dataset `lmarena-ai/leaderboard-dataset` (config `agent_capability`, split `latest`), read through `https://datasets-server.huggingface.co/filter`, filtered to `category` `code` or `chat`, and paged 100 rows at a time until `num_rows_total` is reached.
-- License and attribution: the dataset is CC-BY-4.0. Keep attribution when republishing the scores, for example: "Agent leaderboard scores © Arena (lmarena-ai), via the lmarena-ai/leaderboard-dataset Hugging Face dataset, CC-BY-4.0. Filtered and mapped for this app."
-- Field mapping: `model_name` → repository name (the usual slug derivation, plus the alias map); `organization` → provider through `ORGANIZATION_METADATA`, which includes lowercase Hugging Face IDs (`zai` → `zhipu`; unknown → `other`); `index_score` → `arenaScore` (rounded; duplicate names keep the highest score); `leaderboard_publish_date` → snapshot date (every category row must share one date); `cost_per_task_p50` (config `agent`, split `latest`, category `overall`) → `costPerTask` (USD/task p50, omitted when null). Existing `canonicalId` values are preserved across rewrites.
-- Gates: at least 20 category rows after deduplication; a complete payload (rows present equal `num_rows_total`); every row has a finite `index_score`.
-- Bootstrap: when the registry is missing or has no parseable entries, `--write` generates it with the import, the snapshot comment, the sorted entries, and the snapshot-date export. Code and Chat never bootstrap, so a missing Code/Chat registry remains an error.
-- Listing for new entries: the reviewed `references/openrouter-pending.json` is authoritative and keeps the name pending even when registry evidence has a slug. Otherwise, reviewed `references/openrouter-slugs.json` entries and registry matches from `app/data/llm-models.ts` and `app/data/chat-models.ts` (matched by `comparisonKey()`) must agree, and disagreement becomes pending. With no evidence, namespace inference is used. Registry matches supply slugs only: a source `deprecated` flag (retired from that board; unrelated to OpenRouter listing status) is never copied. Every slug must pass the live catalog/price gate. A slug that fails is never written; the entry is written as `openrouterStatus: "pending"` without a slug and reported as a finding rather than blocking the run.
-- Refresh: scores and the snapshot comment/date update in place. Existing listings are not re-resolved automatically, so a pending entry stays pending until it is repaired on evidence: edit that entry's `openrouterSlug` or status directly, or, when many listings change, move the registry aside so bootstrap regenerates it and review the diff (only listing transitions may appear; scores, names, and order must not change). Models that leave the board are kept and reported as unmatched, as in Code/Chat. The final visibility gate still blocks an existing listed entry that no longer validates.
-- Offline input: `--hf-json <path>` takes a saved datasets-server filter response that includes every page. `--html`, `--url`, and `--deprecated-models` do not apply to agent boards, and new agent entries are never deprecated.
+Every dry run and write validates **all listed, nondeprecated entries in the resulting registry**, including unchanged and unmatched ones. IDs must exist in the live catalog, and prompt and completion prices must be finite, non-negative, and leave at least one positive price after the app's per-million conversion and cent rounding. Pending entries must omit `openrouterSlug`; the updater skips their OpenRouter checks and reports their count. A validation failure stops that invocation from writing. It is a repair queue for the agent, not a reason to stop. Keep the gate enabled while resolving findings.
 
-Commands:
+For each finding:
 
-```bash
-node <skill-dir>/scripts/update-arena-code-data.mjs --repo <repo-root> --leaderboard agent-code
-node <skill-dir>/scripts/update-arena-code-data.mjs --repo <repo-root> --leaderboard agent-chat
-node <skill-dir>/scripts/update-arena-code-data.mjs --repo <repo-root> --leaderboard agent-code --write
-node <skill-dir>/scripts/update-arena-code-data.mjs --repo <repo-root> --leaderboard agent-chat --write
-```
+1. Fetch the live OpenRouter `/api/v1/models` catalog. Check the reviewed overrides in `references/openrouter-slugs.json` first. Normalize punctuation or strip dates and reasoning suffixes for **candidate discovery only**, never as proof of identity.
+2. Inspect the candidate's OpenRouter page and metadata, the Arena model's source, and official provider documentation as needed. Confirm it is the same underlying model and version. A reasoning-effort or harness label can legitimately map to a base API ID. A dated release needs evidence that the undated ID serves that release. Never substitute a different generation, a smaller model, a batch variant, or a "latest" alias just because it has a price.
+3. Once identity is established, repair the entry's `openrouterSlug` directly. Record exceptional mappings in `references/openrouter-slugs.json` (Arena display name → exact OpenRouter ID). Preserve the Arena name, provider, deprecation flag, and other metadata. Include the supporting URLs and reasoning in the completion report.
+4. Rerun the dry run after each repair batch. Keep going through the remaining findings, including pre-existing ones. On transient API errors, retry up to two times with short backoff, then check the official model page for diagnosis.
+5. For a newly ranked model whose identity is established but which has no verified, priced OpenRouter listing after the catalog, candidate pages, and official sources are checked, add its Arena display name to `references/openrouter-pending.json`. The updater then adds it as `openrouterStatus: "pending"` without a slug. Never use this for a broken slug, an unverified identity, or merely inconvenient pricing. When a priced listing becomes verifiable, add or confirm the slug override and remove the name from the pending list.
+6. When every listed entry passes validation, apply the update, rerun live validation, and run the checks. If a new failure appears, return to step 1.
 
-Resolve pending or blocked agent findings with the same repair loop as Code/Chat: record verified mappings in `references/openrouter-slugs.json` or pending names in `references/openrouter-pending.json`. Never write a guessed slug.
+Escalate only after the catalog, candidate pages, and relevant official sources have been checked and no verified priced mapping can be established. Escalation covers conflicting sources or an API that stays unavailable after bounded retries. Report the exact unresolved models, candidates and evidence examined, repairs already made, and the remaining decision. Never fabricate prices, delete models, mark them deprecated, disable validation, or change application pricing or UI behaviour just to pass the gate. Those require a separate user decision.
+
+## AA-Omniscience
+
+The chart on the app's Pareto view filters and labels models by their AA-Omniscience v1.1 Net Score. The values live in `app/data/omniscience-v11.ts`, keyed by the repository model `name`. The map is shared by `agent-code` and `agent-chat`.
+
+**Only look up models that the script reports as newly added.** The lookup is slow, so do not re-check existing entries on every refresh. An existing entry's score changes only when someone asks for a re-check.
+
+Procedure for each newly added model:
+
+1. Find the AA model slug and the effort level. Start from the model's AA page or from `https://artificialanalysis.ai/evaluations/omniscience`. The AA chart shows effort in its label, for example "Claude Haiku 5.5 (High)".
+2. Open `https://artificialanalysis.ai/evaluations/omniscience?models=<slug1>%2C<slug2>#aa-omniscience-v11-net-score-chart` in the browser. Several slugs can share one URL. Use the browser skill, and:
+   - scroll to the `h3` containing "AA-Omniscience v1.1: Net Score";
+   - read each bar's label and model name from the SVG (`svg text` and `svg title`). The two arrays line up in bar order;
+   - the labels are integers. If the static HTML has the exact value, use it: the slug's `"omniscience"` number in the embedded JSON. The page's values in `aa.html` can be read with a strict JSON parse of the object that contains the slug.
+3. Take the value only for an **exact** model and effort match. If AA lists only a different effort (for example, Max only for Haiku 5.5), or a different version, do not map it. Leave the model out of the map. A model missing from the map is hidden by the score filter, which is the correct outcome.
+4. Add the value to `app/data/omniscience-v11.ts` under the repository `name`, keeping the object sorted by name. Note in the PR description that the value is a rounded integer when the chart shows an integer.
+
+Do not change existing AA values during a normal refresh. If an existing value looks wrong, verify it with the same browser procedure and report the discrepancy before editing it.
+
+## Agent board rules
+
+- Field mapping: `model_name` → repository name (slug derivation plus the alias map). `organization` → provider through `ORGANIZATION_METADATA`, which includes lowercase Hugging Face IDs (`zai` → `zhipu`; unknown → `other`). `index_score` → `arenaScore` (rounded; duplicate names keep the highest score). `leaderboard_publish_date` → snapshot date (all category rows must share one date). `cost_per_task_p50` (config `agent`, split `latest`, category `overall`) → `costPerTask` (USD per task, omitted when null). Existing `canonicalId` values are preserved.
+- Gates: at least 20 category rows after deduplication; the payload must be complete (rows present equal `num_rows_total`); every row needs a finite `index_score`.
+- Bootstrap: when the registry is missing or has no parseable entries, `--write` generates it, including the snapshot comment and the snapshot-date export. Agent boards can bootstrap. A missing registry for another board stays an error.
+- Listing for new entries: the reviewed `references/openrouter-pending.json` is authoritative and keeps a name pending even when other evidence has a slug. Otherwise reviewed `references/openrouter-slugs.json` entries and registry matches (matched by `comparisonKey()`) must agree; disagreement becomes pending. With no evidence, namespace inference supplies a candidate slug. Registry matches supply slugs only. A source `deprecated` flag is never copied. Every slug must pass the live catalog and price gate. A failing slug is never written. The entry is written as `openrouterStatus: "pending"` and reported.
+- Refresh: scores and the snapshot comment and date update in place. Existing listings are not re-resolved automatically. A pending entry stays pending until repaired on evidence. Models that leave a board are kept and reported as unmatched. The final visibility gate still blocks an existing listed entry that no longer validates.
+- Agent entries are never deprecated. Never infer `deprecated: true` for a new model.
+- Offline input: `--hf-json <path>` takes a saved datasets-server filter response that includes every page. Pair it with `--openrouter-json <path>` (a saved `/api/v1/models` response) for offline tests. Offline results are not evidence of current availability. Run live validation before shipping.
 
 ## Safety rules
 
-- For offline tests, supply both `--html <path>` and `--openrouter-json <path>` (a saved `/api/v1/models` response). `--html` alone still queries live OpenRouter. Offline results are not evidence of current production availability; use live validation before shipping. For agent boards, supply `--hf-json <path>` and `--openrouter-json <path>`.
-- Keep dry run as the default. Use `--write` only when the user requested data changes.
-- Round Arena's floating rating to the nearest displayed integer.
-- Keep duplicate display names at their highest rating, matching the repository's prior extractor behavior.
-- Add every newly ranked Arena model in either mode after validation. Preserve existing metadata and deprecated flags identically in Code and Chat.
-- Infer provider only from Arena's organization field. Namespace rules produce candidate slugs only; review identity and pass the catalog/price gate before writing.
-- Never infer `deprecated: true` for a new model.
-- Use `openrouterStatus: "pending"`, not `deprecated`, for active models without a verified OpenRouter listing. Keep the pending names in `references/openrouter-pending.json` and omit their `openrouterSlug`.
-- Stop without writing if the target registry cannot be parsed or if the fetched page lacks credible leaderboard data.
-- Agent boards never scrape arena.ai. Their rows come from the CC-BY-4.0 Hugging Face mirror, and their registries hold only that category's models.
-- Agent entries are never deprecated. A listing that fails validation becomes `openrouterStatus: "pending"` with no slug, never a guessed slug.
+- Keep dry run as the default. Use `--write` only when the user has requested data changes.
+- Round Arena's ratings to the nearest integer. Keep duplicate names at their highest rating.
+- Infer providers only from Arena's organization field. Namespace rules produce candidate slugs only.
+- Stop without writing if the target registry cannot be parsed or the feed lacks credible data.
+- Never write a guessed slug. Use `openrouterStatus: "pending"` for active models without a verified listing.
 
 ## Resources
 
-- `scripts/update-arena-code-data.mjs`: select Code, Chat, or an agent board (`agent-code`, `agent-chat`), fetch, parse, compare, and update scores atomically with Node.js 18 or newer. Agent boards bootstrap missing registries and accept `--hf-json` for offline input.
-- `references/model-aliases.json`: explicit Arena-name-to-repository-name compatibility mappings.
-- `references/openrouter-slugs.json`: reviewed Arena-name-to-OpenRouter-ID exceptions for new entries; separate from model-name aliases.
-- `references/openrouter-pending.json`: reviewed Arena display names for active models awaiting a verified OpenRouter listing.
-- `scripts/update-arena-code-data.test.mjs`: offline CLI regression tests; run with `node --test <skill-dir>/scripts/update-arena-code-data.test.mjs` after changing the updater. It covers Code, Chat, and both agent boards. Paging is tested against a local server through the test-only `ARENA_UPDATER_HF_FILTER_URL` override; never set it for a real refresh.
+- `scripts/update-arena-code-data.mjs`: fetch, parse, compare, and update agent boards atomically (Node.js 18 or newer). Accepts `--hf-json` for offline input.
+- `scripts/update-arena-code-data.test.mjs`: offline regression tests. Run with `node --test <skill-dir>/scripts/update-arena-code-data.test.mjs` after changing the updater. Never set `ARENA_UPDATER_HF_FILTER_URL` for a real refresh.
+- `references/model-aliases.json`: explicit Arena-name-to-repository-name mappings.
+- `references/openrouter-slugs.json`: reviewed Arena-name-to-OpenRouter-ID exceptions.
+- `references/openrouter-pending.json`: reviewed Arena display names awaiting a verified OpenRouter listing.
+- `app/data/omniscience-v11.ts` (repository, not the skill): AA-Omniscience v1.1 net scores, updated under the AA-Omniscience step above.
