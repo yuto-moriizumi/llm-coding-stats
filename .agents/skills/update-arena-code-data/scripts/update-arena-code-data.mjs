@@ -5,32 +5,20 @@ import { basename, dirname, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import { randomUUID } from "node:crypto";
 
-// Code and Chat are read from Arena's HTML leaderboard pages. Agent boards read Arena's CC-BY-4.0
-// Hugging Face mirror (lmarena-ai/leaderboard-dataset) because arena.ai blocks automated access and
-// its terms forbid scraping. The agent arena.ai URLs below are reference links only; never fetch them.
+// Agent boards read Arena's CC-BY-4.0 Hugging Face mirror (lmarena-ai/leaderboard-dataset) because
+// arena.ai blocks automated access and its terms forbid scraping. The arena.ai URLs below are
+// reference links only; never fetch them. Code and Chat leaderboards were retired in #160.
 const LEADERBOARDS = {
-  code: {
-    // The aggregate /leaderboard/code view currently renders an empty shell; WebDev is its data source.
-    url: "https://arena.ai/leaderboard/code/webdev",
-    target: "app/data/llm-models.ts",
-    source: "arena-html",
-  },
-  chat: {
-    url: "https://arena.ai/leaderboard/text",
-    target: "app/data/chat-models.ts",
-    source: "arena-html",
-    snapshot: { label: "Text Arena Overall snapshot" },
-  },
   "agent-code": {
     url: "https://arena.ai/leaderboard/agent/code",
     target: "app/data/agent-code-models.ts",
     source: "huggingface",
     category: "code",
-    // Missing or entry-less registries are generated; Code and Chat never bootstrap.
+    // Missing or entry-less registries are generated.
     bootstrap: true,
     exportName: "AGENT_CODE_MODELS",
     snapshot: { label: "Agent Coding Index snapshot", dateExport: "AGENT_CODE_SNAPSHOT_DATE" },
-    reuseRegistries: ["app/data/llm-models.ts", "app/data/chat-models.ts"],
+    reuseRegistries: ["app/data/llm-models.ts", "app/data/chat-models.ts"],  // retired Code/Chat registries; skipped when absent
   },
   "agent-chat": {
     url: "https://arena.ai/leaderboard/agent/chat",
@@ -40,7 +28,7 @@ const LEADERBOARDS = {
     bootstrap: true,
     exportName: "AGENT_CHAT_MODELS",
     snapshot: { label: "Agent Chat Index snapshot", dateExport: "AGENT_CHAT_SNAPSHOT_DATE" },
-    reuseRegistries: ["app/data/llm-models.ts", "app/data/chat-models.ts"],
+    reuseRegistries: ["app/data/llm-models.ts", "app/data/chat-models.ts"],  // retired Code/Chat registries; skipped when absent
   },
 };
 const MIN_CREDIBLE_ROWS = 20;
@@ -61,23 +49,20 @@ function usage() {
 
 Options:
   --repo <path>       Repository root (default: current directory)
-  --leaderboard <key> Leaderboard to update: code, chat, agent-code, or agent-chat (default: code)
-  --url <url>         Override the Arena HTML leaderboard URL (code/chat only)
-  --html <path>       Read saved Arena HTML instead of fetching (code/chat only)
+  --leaderboard <key> Leaderboard to update: agent-code or agent-chat (default: agent-code)
   --hf-json <path>    Read a saved Hugging Face datasets-server filter response instead of fetching (agent-code/agent-chat only)
   --target <path>     Registry file (default: the selected leaderboard's registry)
   --aliases <path>    JSON alias map
   --openrouter-json <path>  Saved OpenRouter /api/v1/models response (offline)
   --slug-overrides <path>  Reviewed Arena-name-to-OpenRouter-ID JSON map
   --openrouter-pending <path>  Reviewed Arena names awaiting an OpenRouter listing
-  --deprecated-models <path>  Explicitly authorized deprecated additions (JSON name array; code/chat only)
   --write             Apply changes; otherwise perform a dry run
   --help              Show this help`;
 }
 
 function parseArgs(argv) {
-  const options = { repo: process.cwd(), leaderboard: "code", url: undefined, html: undefined, hfJson: undefined, target: undefined, aliases: resolve(SKILL_DIR, "references/model-aliases.json"), slugOverrides: resolve(SKILL_DIR, "references/openrouter-slugs.json"), openrouterPending: resolve(SKILL_DIR, "references/openrouter-pending.json"), write: false };
-  const valueOptions = new Map([["--repo", "repo"], ["--leaderboard", "leaderboard"], ["--url", "url"], ["--html", "html"], ["--hf-json", "hfJson"], ["--target", "target"], ["--aliases", "aliases"], ["--openrouter-json", "openrouterJson"], ["--slug-overrides", "slugOverrides"], ["--openrouter-pending", "openrouterPending"], ["--deprecated-models", "deprecatedModels"]]);
+  const options = { repo: process.cwd(), leaderboard: "agent-code", hfJson: undefined, target: undefined, aliases: resolve(SKILL_DIR, "references/model-aliases.json"), slugOverrides: resolve(SKILL_DIR, "references/openrouter-slugs.json"), openrouterPending: resolve(SKILL_DIR, "references/openrouter-pending.json"), write: false };
+  const valueOptions = new Map([["--repo", "repo"], ["--leaderboard", "leaderboard"], ["--hf-json", "hfJson"], ["--target", "target"], ["--aliases", "aliases"], ["--openrouter-json", "openrouterJson"], ["--slug-overrides", "slugOverrides"], ["--openrouter-pending", "openrouterPending"]]);
   for (let index = 0; index < argv.length; index += 1) {
     const argument = argv[index];
     if (argument === "--help") { console.log(usage()); process.exit(0); }
@@ -89,15 +74,8 @@ function parseArgs(argv) {
     options[key] = value;
     index += 1;
   }
+  if (options.leaderboard === "code" || options.leaderboard === "chat") throw new Error(`The ${options.leaderboard} leaderboard was retired (its registry was removed in #160). Use agent-code or agent-chat.`);
   if (!Object.hasOwn(LEADERBOARDS, options.leaderboard)) throw new Error(`Invalid leaderboard: ${options.leaderboard}. Expected one of: ${Object.keys(LEADERBOARDS).join(", ")}.`);
-  const board = LEADERBOARDS[options.leaderboard];
-  if (board.source === "huggingface") {
-    if (options.html) throw new Error(`--html applies only to code and chat; ${options.leaderboard} reads the Hugging Face mirror (use --hf-json for saved input).`);
-    if (options.url) throw new Error(`--url applies only to code and chat; ${options.leaderboard} reads the Hugging Face mirror.`);
-    if (options.deprecatedModels) throw new Error(`--deprecated-models does not apply to ${options.leaderboard}; agent entries are never deprecated.`);
-  } else if (options.hfJson) {
-    throw new Error(`--hf-json applies only to agent-code and agent-chat; ${options.leaderboard} reads Arena HTML (use --html).`);
-  }
   return options;
 }
 
@@ -714,6 +692,7 @@ async function main() {
     const listing = listingSource ? ` [${listingSource}${note ? `: ${note}` : ""}]` : "";
     console.log(`  ${name}: provider=${provider}, arenaScore=${arenaScore}, ${openrouterStatus ? `openrouterStatus=${openrouterStatus}` : `openrouterSlug=${openrouterSlug}`}${deprecated ? ", deprecated=true (explicit list)" : ""}${listing}`);
   }
+  console.log(`AA-Omniscience lookup needed for new models (${added.length}): ${added.map(({ name }) => name).join(", ") || "none"}`);
   if (agent) {
     const sourceCounts = new Map();
     for (const { listingSource } of added) sourceCounts.set(listingSource, (sourceCounts.get(listingSource) ?? 0) + 1);
