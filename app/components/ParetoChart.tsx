@@ -156,6 +156,12 @@ function CustomTooltip({
           <span className="text-gray-300">Arena:</span>{" "}
           {hoveredModel.arenaScore}
         </span>
+        <span>
+          <span className="text-gray-300">AA-Omniscience v1.1:</span>{" "}
+          {hoveredModel.omniscienceScore != null
+            ? hoveredModel.omniscienceScore.toFixed(1)
+            : "N/A"}
+        </span>
         {isCost ? (
           <span>
             <span className="text-gray-300">Cost per task:</span> {costLabel}
