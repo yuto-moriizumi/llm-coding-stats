@@ -19,8 +19,8 @@ import {
   type Provider,
 } from "../data/llm-definitions";
 
-const OMNISCIENCE_SLIDER_MIN = -10;
-const OMNISCIENCE_SLIDER_MAX = 70;
+const OMNISCIENCE_SLIDER_MIN = -15;
+const OMNISCIENCE_SLIDER_MAX = 65;
 
 // ── Props ────────────────────────────────────────────────────
 /**
