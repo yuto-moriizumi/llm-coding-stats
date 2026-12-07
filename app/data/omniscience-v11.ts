@@ -15,6 +15,7 @@ export const OMNISCIENCE_V11_NET_SCORES: Record<string, number> = {
   "gemini-4-hydrogen-xhigh": 46.27,
   "gpt-6.2-sol-max": 40.37,
   "claude-sonnet-5.5-max": 30.47,
+  "claude-haiku-5.5-high": 5,
   "gpt-6.1-terra-max": 29.57,
   "muse-wonder-full-max": 30.6,
   "kimi-k3.1-pro-max": 29.87,
