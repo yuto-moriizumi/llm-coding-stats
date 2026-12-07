@@ -35,4 +35,6 @@ export const OMNISCIENCE_V11_NET_SCORES: Record<string, number> = {
   "beam-1.0-501b-a23b": 2.33,
   "nvidia-nemotron-3.5-super-vl-120b-a12b-nvfp4": -2.87,
   "gpt-6-luna-max": -8.27,
+  "gpt-6-luna-medium": -14,
+  "gpt-6-luna-low": -18,
 };
