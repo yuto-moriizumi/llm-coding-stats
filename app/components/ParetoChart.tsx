@@ -19,7 +19,8 @@ import {
   type Provider,
 } from "../data/llm-definitions";
 
-const OMNISCIENCE_THRESHOLDS = [0, 10, 20, 30, 40, 50];
+const OMNISCIENCE_SLIDER_MIN = -10;
+const OMNISCIENCE_SLIDER_MAX = 70;
 
 // ── Props ────────────────────────────────────────────────────
 /**
@@ -818,21 +819,29 @@ export default function ParetoChart({
       {/* Omniscience v1.1 net score filter */}
       <div className="mb-3 flex flex-wrap items-center gap-2">
         <span className="text-sm font-medium text-gray-400">Omniscience v1.1:</span>
-        <select
-          value={minOmniscience ?? ""}
-          onChange={(e) =>
-            setMinOmniscience(e.target.value === "" ? null : Number(e.target.value))
-          }
+        <span className="text-sm text-gray-500">≥</span>
+        <input
+          type="range"
+          min={OMNISCIENCE_SLIDER_MIN}
+          max={OMNISCIENCE_SLIDER_MAX}
+          step={1}
+          value={minOmniscience ?? OMNISCIENCE_SLIDER_MIN}
+          onChange={(e) => setMinOmniscience(Number(e.target.value))}
           aria-label="Minimum AA-Omniscience v1.1 net score"
-          className="rounded-md border border-white/10 bg-[#0e0e0e] px-2 py-1 text-sm text-gray-200"
-        >
-          <option value="">All scores</option>
-          {OMNISCIENCE_THRESHOLDS.map((threshold) => (
-            <option key={threshold} value={threshold}>
-              Net score ≥ {threshold}
-            </option>
-          ))}
-        </select>
+          className="w-48 accent-blue-500"
+        />
+        <span className="w-12 text-sm tabular-nums text-gray-300">
+          {minOmniscience ?? "All"}
+        </span>
+        {minOmniscience != null && (
+          <button
+            type="button"
+            onClick={() => setMinOmniscience(null)}
+            className="rounded-md border border-white/10 px-2 py-1 text-sm text-gray-400 transition-colors hover:text-gray-200"
+          >
+            Reset
+          </button>
+        )}
       </div>
 
       {/* Zoom controls */}
