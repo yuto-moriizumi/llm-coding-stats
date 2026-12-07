@@ -19,6 +19,9 @@ import {
   type Provider,
 } from "../data/llm-definitions";
 
+const OMNISCIENCE_SLIDER_MIN = -10;
+const OMNISCIENCE_SLIDER_MAX = 70;
+
 // ── Props ────────────────────────────────────────────────────
 /**
  * Which metric drives the x axis.
@@ -153,6 +156,12 @@ function CustomTooltip({
           <span className="text-gray-300">Arena:</span>{" "}
           {hoveredModel.arenaScore}
         </span>
+        <span>
+          <span className="text-gray-300">AA-Omniscience v1.1:</span>{" "}
+          {hoveredModel.omniscienceScore != null
+            ? hoveredModel.omniscienceScore.toFixed(1)
+            : "N/A"}
+        </span>
         {isCost ? (
           <span>
             <span className="text-gray-300">Cost per task:</span> {costLabel}
@@ -282,6 +291,7 @@ export default function ParetoChart({
     new Set(),
   );
   const [openCodeGoOnly, setOpenCodeGoOnly] = useState<boolean>(false);
+  const [minOmniscience, setMinOmniscience] = useState<number | null>(null);
 
   // ── Zoom state ──
   const [zoomDomain, setZoomDomain] = useState<{
@@ -368,7 +378,7 @@ export default function ParetoChart({
     [models, mode],
   );
 
-  // Filter models by selected providers and OpenCode Go plan.
+  // Filter models by selected providers, OpenCode Go plan, and Omniscience score.
   const filteredModels = useMemo(() => {
     let result = selectedProviders.size === 0
       ? eligibleModels
@@ -378,8 +388,13 @@ export default function ParetoChart({
         (m) => m.canonicalId != null && openCodeGoCanonicalIdSet.has(m.canonicalId),
       );
     }
+    if (minOmniscience != null) {
+      result = result.filter(
+        (m) => m.omniscienceScore != null && m.omniscienceScore >= minOmniscience,
+      );
+    }
     return result;
-  }, [eligibleModels, selectedProviders, openCodeGoOnly, openCodeGoCanonicalIdSet]);
+  }, [eligibleModels, selectedProviders, openCodeGoOnly, openCodeGoCanonicalIdSet, minOmniscience]);
 
   // Compute pareto frontier
   const paretoFrontier = useMemo(
@@ -805,6 +820,34 @@ export default function ParetoChart({
           />
           OpenCode Go
         </button>
+      </div>
+
+      {/* Omniscience v1.1 net score filter */}
+      <div className="mb-3 flex flex-wrap items-center gap-2">
+        <span className="text-sm font-medium text-gray-400">Omniscience v1.1:</span>
+        <span className="text-sm text-gray-500">≥</span>
+        <input
+          type="range"
+          min={OMNISCIENCE_SLIDER_MIN}
+          max={OMNISCIENCE_SLIDER_MAX}
+          step={1}
+          value={minOmniscience ?? OMNISCIENCE_SLIDER_MIN}
+          onChange={(e) => setMinOmniscience(Number(e.target.value))}
+          aria-label="Minimum AA-Omniscience v1.1 net score"
+          className="w-48 accent-blue-500"
+        />
+        <span className="w-12 text-sm tabular-nums text-gray-300">
+          {minOmniscience ?? "All"}
+        </span>
+        {minOmniscience != null && (
+          <button
+            type="button"
+            onClick={() => setMinOmniscience(null)}
+            className="rounded-md border border-white/10 px-2 py-1 text-sm text-gray-400 transition-colors hover:text-gray-200"
+          >
+            Reset
+          </button>
+        )}
       </div>
 
       {/* Zoom controls */}
