@@ -29,6 +29,7 @@ export const OMNISCIENCE_V11_NET_SCORES: Record<string, number> = {
   "minimax-m4": 16.4,
   "inkling-2-small": 16.1,
   "muse-ember-max": 7.37,
+  "muse-ember-1.1-max": 7,
   "hy4": 5.4,
   "mistral-large-4": 5.13,
   "deepseek-v4.1-flash-20261017-max": 0.9,
