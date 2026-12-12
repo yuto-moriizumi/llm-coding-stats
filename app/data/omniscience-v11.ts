@@ -57,4 +57,13 @@ export const OMNISCIENCE_V11_NET_SCORES: Record<string, number> = {
   "minimax-m3.1-flash": -6,
   "mimo-v2.6-flash": -11,
   "mistral-medium-3.5": -39,
+  "deepseek-v4-pro-high-20260813": -7,
+  "gemini-3.8-flash-high": 23,
+  "gemini-4-argon-high": 46,
+  "glm-5.2-max": 1,
+  "gpt-6-astra-max": 42,
+  "gpt-6-sol-max": 21,
+  "gpt-6.1-sol-max": 42,
+  "claude-opus-5-max": 38,
+  "muse-spark-1.3-max": 22,
 };
