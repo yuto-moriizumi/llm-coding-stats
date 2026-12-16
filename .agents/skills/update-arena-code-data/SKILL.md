@@ -36,7 +36,9 @@ Fetch and update leaderboard scores with the bundled deterministic script. Do no
    - an incorrect organization-to-provider mapping or an incorrect OpenRouter slug inference;
    - unexpected aliases, or several source names mapping to one target;
    - a large score movement that looks inconsistent with the leaderboard;
-   - any chart visibility finding for a listed model. Enter the repair loop below and retry. Do not end the task or ask the user at this point.
+   - any chart visibility finding for a listed model;
+   - a new priced model without a reviewed canonical identity decision (the updater fails; record the ID or null and rerun).
+   Enter the repair loop below and retry. Do not end the task or ask the user at this point.
 3. Apply the update only after the dry run is credible:
 
    ```bash
@@ -44,7 +46,7 @@ Fetch and update leaderboard scores with the bundled deterministic script. Do no
    node <skill-dir>/scripts/update-arena-code-data.mjs --repo <repo-root> --leaderboard agent-chat --write
    ```
 
-4. Inspect the diff. Existing entries should change only in `arenaScore` (plus evidence-backed slug corrections or pending transitions). New entries need verified metadata. Pending entries must have no slug. The list stays sorted by score, descending.
+4. Inspect the diff. Existing entries should change only in `arenaScore` (plus evidence-backed slug or `canonicalId` corrections or pending transitions). New entries need verified metadata. Pending entries must have no slug. The list stays sorted by score, descending.
 5. If the script prints `AA-Omniscience lookup needed for new models: ...` with one or more names, complete the AA-Omniscience step below for those models.
 6. Rerun the dry run against live OpenRouter data after writing. Resolve any new findings through the repair loop.
 7. Run the repository checks:
@@ -54,7 +56,7 @@ Fetch and update leaderboard scores with the bundled deterministic script. Do no
    npm run lint
    ```
 
-8. Report for each board: the publish date, parsed row count, matched count, changed count, added models with verified mappings, unmatched repository models, pending entries, visibility results, and the Omniscience lookups. Distinguish catalog validation from browser verification.
+8. Report for each board: the publish date, parsed row count, matched count, changed count, added models with verified mappings, unmatched repository models, pending entries, visibility results, canonical identity decisions (attached, no known id, or still missing), and the Omniscience lookups. Distinguish catalog validation from browser verification.
 
 ## OpenRouter validation and repair loop
 
@@ -72,6 +74,21 @@ For each finding:
 6. When every listed entry passes validation, apply the update, rerun live validation, and run the checks. If a new failure appears, return to step 1.
 
 Escalate only after the catalog, candidate pages, and relevant official sources have been checked and no verified priced mapping can be established. Escalation covers conflicting sources or an API that stays unavailable after bounded retries. Report the exact unresolved models, candidates and evidence examined, repairs already made, and the remaining decision. Never fabricate prices, delete models, mark them deprecated, disable validation, or change application pricing or UI behaviour just to pass the gate. Those require a separate user decision.
+
+## Canonical identity (canonicalId)
+
+`canonicalId` is the models.dev canonical model id: the stable identity of a model across providers and plans. It is independent of whether any plan currently serves the model. The app's OpenCode Go filter matches registry entries by this id against the live plan catalog, so an entry without one is always hidden when the filter is on. New updater entries never carry one, so every refresh must resolve it. The type stays optional on purpose: pending entries (unverified identity) and models with no known canonical ID must omit it. Fabricating an id is worse than omitting it. Whether the plan currently serves the model is volatile, judged at runtime by the filter, and never recorded.
+
+For each new non-pending model:
+
+1. Check models.dev across providers (agreement on one canonical id is evidence), then the live plan catalog (`https://opencode.ai/inference/go/v1/models`, `type: "chat"` entries), then the checked-in snapshot `app/data/opencode-go-models.ts`.
+2. Confirm it is the same underlying model and version, with the same identity rules as OpenRouter slugs. Provider prefixes differ between sources (`qwen` vs `alibaba`, `z-ai` vs `zhipuai`, `x-ai` vs `xai`), so never equate ids by string similarity. A dated release or an effort/harness label needs evidence that the id denotes that release.
+3. Once identity is established, record the Arena display name → canonical ID in `references/opencode-go-canonical.json`. The updater attaches it to the new entry automatically.
+4. When no source tracks a canonical ID for the model, record the Arena display name with an explicit `null`. The updater writes the entry without `canonicalId` and reports it as having no known id.
+5. Pending entries never carry `canonicalId`. Revisit them when they gain a verified listing.
+6. Existing entries keep their `canonicalId` through refreshes. Backfill a missing one on evidence using the same procedure.
+
+The updater fails a run when a new priced entry has no reviewed decision (neither an ID nor an explicit `null`). Record the decision and rerun; this is the repair queue, not a reason to stop. Never skip the file, attach an unverified id, or change the filter behaviour to pass.
 
 ## AA-Omniscience
 
@@ -96,7 +113,7 @@ Do not change existing AA values during a normal refresh. If an existing value l
 - Field mapping: `model_name` → repository name (slug derivation plus the alias map). `organization` → provider through `ORGANIZATION_METADATA`, which includes lowercase Hugging Face IDs (`zai` → `zhipu`; unknown → `other`). `index_score` → `arenaScore` (rounded; duplicate names keep the highest score). `leaderboard_publish_date` → snapshot date (all category rows must share one date). `cost_per_task_p50` (config `agent`, split `latest`, category `overall`) → `costPerTask` (USD per task, omitted when null). Existing `canonicalId` values are preserved.
 - Gates: at least 20 category rows after deduplication; the payload must be complete (rows present equal `num_rows_total`); every row needs a finite `index_score`.
 - Bootstrap: when the registry is missing or has no parseable entries, `--write` generates it, including the snapshot comment and the snapshot-date export. Agent boards can bootstrap. A missing registry for another board stays an error.
-- Listing for new entries: the reviewed `references/openrouter-pending.json` is authoritative and keeps a name pending even when other evidence has a slug. Otherwise reviewed `references/openrouter-slugs.json` entries and registry matches (matched by `comparisonKey()`) must agree; disagreement becomes pending. With no evidence, namespace inference supplies a candidate slug. Registry matches supply slugs only. A source `deprecated` flag is never copied. Every slug must pass the live catalog and price gate. A failing slug is never written. The entry is written as `openrouterStatus: "pending"` and reported.
+- Listing for new entries: the reviewed `references/openrouter-pending.json` is authoritative and keeps a name pending even when other evidence has a slug. Otherwise reviewed `references/openrouter-slugs.json` entries and registry matches (matched by `comparisonKey()`) must agree; disagreement becomes pending. With no evidence, namespace inference supplies a candidate slug. Registry matches supply slugs only. A source `deprecated` flag is never copied. Every slug must pass the live catalog and price gate. A failing slug is never written. The entry is written as `openrouterStatus: "pending"` and reported. Canonical IDs come only from the reviewed `references/opencode-go-canonical.json` (see "Canonical identity" above); a missing decision for a priced entry fails the run.
 - Refresh: scores and the snapshot comment and date update in place. Existing listings are not re-resolved automatically. A pending entry stays pending until repaired on evidence. Models that leave a board are kept and reported as unmatched. The final visibility gate still blocks an existing listed entry that no longer validates.
 - Agent entries are never deprecated. Never infer `deprecated: true` for a new model.
 - Offline input: `--hf-json <path>` takes a saved datasets-server filter response that includes every page. Pair it with `--openrouter-json <path>` (a saved `/api/v1/models` response) for offline tests. Offline results are not evidence of current availability. Run live validation before shipping.
@@ -116,4 +133,5 @@ Do not change existing AA values during a normal refresh. If an existing value l
 - `references/model-aliases.json`: explicit Arena-name-to-repository-name mappings.
 - `references/openrouter-slugs.json`: reviewed Arena-name-to-OpenRouter-ID exceptions.
 - `references/openrouter-pending.json`: reviewed Arena display names awaiting a verified OpenRouter listing.
+- `references/opencode-go-canonical.json`: reviewed Arena-name-to-canonical-ID decisions (`null` = no known canonical ID).
 - `app/data/omniscience-v11.ts` (repository, not the skill): AA-Omniscience v1.1 net scores, updated under the AA-Omniscience step above.
