@@ -90,13 +90,22 @@ const BOOTSTRAP_OPTIONS = {
   overrides: { "Claude Fable 5.2 (Max)": "anthropic/claude-fable-5.2", "Inkling 2 Small": "thinkingmachines/inkling-2-small", "Step 5 Preview": "stepfun/step-5-preview" },
   pending: ["Spark-X2.6", "Pending Listed Model (Max)"],
   aliases: { "Claude Fable 5 (High)": "claude-fable-5" },
+  goCanonical: {
+    "MiniMax-M4": "minimax/MiniMax-M4",
+    "Claude Fable 5.1 (Max)": null,
+    "Claude Fable 5 (High)": null,
+    "Claude Fable 5.2 (Max)": null,
+    "Gemini 3.5 Flash (Low)": null,
+    "GLM-5.2 (Max)": null,
+    "Inkling 2 Small": null,
+  },
 };
 
-async function agentFixture(t, { leaderboard, rows = [], numRowsTotal, catalog = DEFAULT_CATALOG, overrides = {}, pending = [], aliases = {} }) {
+async function agentFixture(t, { leaderboard, rows = [], numRowsTotal, catalog = DEFAULT_CATALOG, overrides = {}, pending = [], aliases = {}, goCanonical = {} }) {
   const dir = await mkdtemp(join(tmpdir(), "arena-agent-test-"));
   t.after(() => rm(dir, { recursive: true, force: true }));
   await mkdir(join(dir, "app/data"), { recursive: true });
-  const files = { hf: join(dir, "hf.json"), openrouter: join(dir, "openrouter.json"), overrides: join(dir, "overrides.json"), pending: join(dir, "pending.json"), aliases: join(dir, "aliases.json") };
+  const files = { hf: join(dir, "hf.json"), openrouter: join(dir, "openrouter.json"), overrides: join(dir, "overrides.json"), pending: join(dir, "pending.json"), aliases: join(dir, "aliases.json"), canonical: join(dir, "canonical.json") };
   await Promise.all([
     writeFile(join(dir, "app/data/llm-models.ts"), LLM_MODELS_TS),
     writeFile(join(dir, "app/data/chat-models.ts"), CHAT_MODELS_TS),
@@ -105,9 +114,10 @@ async function agentFixture(t, { leaderboard, rows = [], numRowsTotal, catalog =
     writeFile(files.overrides, JSON.stringify(overrides)),
     writeFile(files.pending, JSON.stringify(pending)),
     writeFile(files.aliases, JSON.stringify(aliases)),
+    writeFile(files.canonical, JSON.stringify(goCanonical)),
   ]);
   const target = join(dir, "app/data", AGENT_TARGETS[leaderboard]);
-  const base = [script, "--leaderboard", leaderboard, "--repo", dir, "--openrouter-json", files.openrouter, "--slug-overrides", files.overrides, "--openrouter-pending", files.pending, "--aliases", files.aliases];
+  const base = [script, "--leaderboard", leaderboard, "--repo", dir, "--openrouter-json", files.openrouter, "--slug-overrides", files.overrides, "--openrouter-pending", files.pending, "--aliases", files.aliases, "--go-canonical", files.canonical];
   return {
     dir, target, files, base,
     run: (...args) => spawnSync(process.execPath, [...base, "--hf-json", files.hf, ...args], { encoding: "utf8" }),
@@ -161,12 +171,13 @@ test("agent-code bootstraps a missing registry: exact header, reuse/override/pen
   assert.match(entryLine(updated, "claude-fable-5.2-max"), /arenaScore: 1494, openrouterSlug: "anthropic\/claude-fable-5.2" \},$/);
   assert.match(entryLine(updated, "inkling-2-small"), /provider: "other", arenaScore: 1130, openrouterSlug: "thinkingmachines\/inkling-2-small" \},$/);
   assert.match(entryLine(updated, "gemini-3.5-flash-low"), /provider: "google", arenaScore: 1000, openrouterSlug: "google\/gemini-3.5-flash" \},$/);
-  assert.match(entryLine(updated, "minimax-m4"), /provider: "minimax", arenaScore: 1233, openrouterSlug: "minimax\/minimax-m4" \},$/);
+  assert.match(entryLine(updated, "minimax-m4"), /provider: "minimax", arenaScore: 1233, openrouterSlug: "minimax\/minimax-m4", canonicalId: "minimax\/MiniMax-M4" \},$/);
   // Pending states: reviewed list, failed override, conflicting evidence, failed inference, and organization-less namespaces.
   for (const name of ["spark-x2.6", "pending-listed-model-max", "step-5-preview", "conflict-model-max", "ergo", "mystery-model", "dup-model-high"]) {
     const line = entryLine(updated, name);
     assert.match(line, /openrouterStatus: "pending" \},$/, name);
     assert.doesNotMatch(line, /openrouterSlug/, `${name} must not carry a guessed slug`);
+    assert.doesNotMatch(line, /canonicalId/, `${name} must not carry a plan id without a verified listing`);
   }
   assert.match(entryLine(updated, "ergo"), /provider: "other", arenaScore: 1187, openrouterStatus: "pending" \},$/);
   assert.match(entryLine(updated, "mystery-model"), /provider: "other"/);
@@ -177,6 +188,7 @@ test("agent-code bootstraps a missing registry: exact header, reuse/override/pen
   assert.match(write.stdout, /reviewed override=2/);
   assert.match(write.stdout, /inferred=2/);
   assert.match(write.stdout, /pending=15/);
+  assert.match(write.stdout, /Canonical identity: 1 attached, 6 no known id/);
 
   // Idempotence: a second dry run changes nothing, and a second write leaves the bytes unchanged.
   const again = f.run();
@@ -197,6 +209,7 @@ test("agent listings: reviewed pending list beats registry slugs; source depreca
       ...filler(20),
     ],
     pending: ["Muse Wonder Full (Max)"],
+    goCanonical: { "Retired (Max)": null },
   });
   const result = f.run("--write");
   assert.equal(result.status, 0, result.stderr);
@@ -217,6 +230,7 @@ test("agent-chat bootstraps AGENT_CHAT_MODELS from chat rows only", async (t) =>
       hfRow("Code Only Model", "openai", 1400, "code"),
       ...filler(20, "chat"),
     ],
+    goCanonical: { "GLM-5.2 (Max)": "zhipuai/glm-5.2" },
   });
   const result = f.run("--write");
   assert.equal(result.status, 0, result.stderr);
@@ -226,7 +240,7 @@ test("agent-chat bootstraps AGENT_CHAT_MODELS from chat rows only", async (t) =>
   assert.match(updated, /export const AGENT_CHAT_SNAPSHOT_DATE = "2026-12-03";/);
   assert.equal(entryLines(updated).length, 22);
   assert.doesNotMatch(updated, /code-only-model/);
-  assert.match(entryLine(updated, "glm-5.2-max"), /provider: "zhipu", arenaScore: 1053, openrouterSlug: "z-ai\/glm-5.2" \},$/);
+  assert.match(entryLine(updated, "glm-5.2-max"), /provider: "zhipu", arenaScore: 1053, openrouterSlug: "z-ai\/glm-5.2", canonicalId: "zhipuai\/glm-5.2" \},$/);
   assert.match(entryLine(updated, "claude-opus-5.5-max"), /openrouterStatus: "pending" \},$/);
   const again = f.run("--write");
   assert.equal(again.status, 0, again.stderr);
@@ -256,7 +270,7 @@ test("agent refresh updates scores and snapshot markers while keeping slugs, pen
   assert.notEqual(after, before);
   assert.match(after, /\/\*\* Agent Coding Index snapshot: 2026-12-04\. \*\//);
   assert.match(after, /export const AGENT_CODE_SNAPSHOT_DATE = "2026-12-04";/);
-  assert.match(entryLine(after, "minimax-m4"), /arenaScore: 1300, openrouterSlug: "minimax\/minimax-m4" \},$/);
+  assert.match(entryLine(after, "minimax-m4"), /arenaScore: 1300, openrouterSlug: "minimax\/minimax-m4", canonicalId: "minimax\/MiniMax-M4" \},$/);
   assert.match(entryLine(after, "spark-x2.6"), /openrouterStatus: "pending" \},$/);
   assert.equal(entryLines(after)[1], entryLine(after, "minimax-m4"));
 });
@@ -271,6 +285,18 @@ test("agent write is blocked when an existing listed entry no longer validates",
   assert.equal(result.status, 1);
   assert.match(result.stdout, /BLOCKED: claude-fable-5\.1-max \[anthropic\/missing\]: ID missing from OpenRouter catalog/);
   assert.equal(await readFile(f.target, "utf8"), broken);
+});
+
+test("agent write fails when a new priced model lacks a reviewed canonical decision", async (t) => {
+  const f = await agentFixture(t, {
+    leaderboard: "agent-code",
+    rows: [hfRow("Fresh Model (Max)", "openai", 1500.2), ...filler(20)],
+    catalog: [...DEFAULT_CATALOG, { id: "openai/fresh-model-max", pricing: { prompt: "0.000001", completion: "0.000002" } }],
+  });
+  const result = f.run("--write");
+  assert.equal(result.status, 1);
+  assert.match(result.stderr, /New priced models lack a reviewed canonical identity decision \(Fresh Model \(Max\)\)/);
+  await assert.rejects(readFile(f.target, "utf8"), { code: "ENOENT" });
 });
 
 test("agent-code refuses fewer than 20 category rows and writes nothing", async (t) => {

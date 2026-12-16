@@ -1,0 +1,7 @@
+{
+  "DeepSeek-V4.1-Flash-20261214 (Max)": "deepseek/deepseek-v4.1-flash-1214",
+  "GPT-6.3 Astra (Max)": "openai/gpt-6.3-astra",
+  "Hy4 Flash": "tencent/hy4-flash",
+  "Muse Ember 1.1 (Max)": "meta/muse-ember-1.1",
+  "Qwen4-35B-A3B": "alibaba/qwen4-35b-a3b"
+}

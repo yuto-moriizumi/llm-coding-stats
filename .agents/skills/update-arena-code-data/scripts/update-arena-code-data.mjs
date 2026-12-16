@@ -56,13 +56,14 @@ Options:
   --openrouter-json <path>  Saved OpenRouter /api/v1/models response (offline)
   --slug-overrides <path>  Reviewed Arena-name-to-OpenRouter-ID JSON map
   --openrouter-pending <path>  Reviewed Arena names awaiting an OpenRouter listing
+  --go-canonical <path>  Reviewed Arena-name-to-canonical-ID map (null = no known canonical ID)
   --write             Apply changes; otherwise perform a dry run
   --help              Show this help`;
 }
 
 function parseArgs(argv) {
-  const options = { repo: process.cwd(), leaderboard: "agent-code", hfJson: undefined, target: undefined, aliases: resolve(SKILL_DIR, "references/model-aliases.json"), slugOverrides: resolve(SKILL_DIR, "references/openrouter-slugs.json"), openrouterPending: resolve(SKILL_DIR, "references/openrouter-pending.json"), write: false };
-  const valueOptions = new Map([["--repo", "repo"], ["--leaderboard", "leaderboard"], ["--hf-json", "hfJson"], ["--target", "target"], ["--aliases", "aliases"], ["--openrouter-json", "openrouterJson"], ["--slug-overrides", "slugOverrides"], ["--openrouter-pending", "openrouterPending"]]);
+  const options = { repo: process.cwd(), leaderboard: "agent-code", hfJson: undefined, target: undefined, aliases: resolve(SKILL_DIR, "references/model-aliases.json"), slugOverrides: resolve(SKILL_DIR, "references/openrouter-slugs.json"), openrouterPending: resolve(SKILL_DIR, "references/openrouter-pending.json"), goCanonical: resolve(SKILL_DIR, "references/opencode-go-canonical.json"), write: false };
+  const valueOptions = new Map([["--repo", "repo"], ["--leaderboard", "leaderboard"], ["--hf-json", "hfJson"], ["--target", "target"], ["--aliases", "aliases"], ["--openrouter-json", "openrouterJson"], ["--slug-overrides", "slugOverrides"], ["--openrouter-pending", "openrouterPending"], ["--go-canonical", "goCanonical"]]);
   for (let index = 0; index < argv.length; index += 1) {
     const argument = argv[index];
     if (argument === "--help") { console.log(usage()); process.exit(0); }
@@ -277,17 +278,18 @@ function addModels(source, additions, aliases, resolveListing, costs = new Map()
     const name = aliases[model.name] ?? repositoryName(model.name);
     if (addedNames.has(name)) throw new Error(`Multiple Arena models resolve to new repository model ${JSON.stringify(name)}`);
     addedNames.add(name);
-    const { provider, openrouterSlug, openrouterStatus, deprecated = false, listingSource, note } = resolveListing(model, name);
+    const { provider, openrouterSlug, openrouterStatus, deprecated = false, listingSource, note, canonicalId, canonicalSource } = resolveListing(model, name);
     const openrouterFields = openrouterStatus === "pending" ? ' openrouterStatus: "pending"' : ` openrouterSlug: ${JSON.stringify(openrouterSlug)}`;
+    const canonicalField = canonicalId ? `, canonicalId: ${JSON.stringify(canonicalId)}` : "";
     const cost = costs.get(model.name);
     const costField = typeof cost === "number" ? `, costPerTask: ${JSON.stringify(cost)}` : "";
-    const line = `  { name: ${JSON.stringify(name)}, provider: ${JSON.stringify(provider)}, arenaScore: ${model.arenaScore},${deprecated ? " deprecated: true," : ""}${openrouterFields}${costField} },\n`;
+    const line = `  { name: ${JSON.stringify(name)}, provider: ${JSON.stringify(provider)}, arenaScore: ${model.arenaScore},${deprecated ? " deprecated: true," : ""}${openrouterFields}${canonicalField}${costField} },\n`;
     const entries = [...updated.matchAll(MODEL_ENTRY)];
     const insertion = entries.find((entry) => Number(entry.groups.score) < model.arenaScore);
     const index = insertion ? updated.lastIndexOf("\n", insertion.index) + 1 : updated.lastIndexOf("];\n");
     if (index < 0) throw new Error("Could not locate the registry array terminator");
     updated = `${updated.slice(0, index)}${line}${updated.slice(index)}`;
-    added.push({ ...model, name, provider, openrouterSlug: openrouterStatus === "pending" ? undefined : openrouterSlug, openrouterStatus, deprecated, listingSource, note });
+    added.push({ ...model, arenaName: model.name, name, provider, openrouterSlug: openrouterStatus === "pending" ? undefined : openrouterSlug, openrouterStatus, deprecated, listingSource, note, canonicalId, canonicalSource });
   }
   return { updated, added };
 }
@@ -317,6 +319,15 @@ async function loadPendingOpenRouterModels(path) {
     throw new Error("OpenRouter-pending models must be an array of unique nonempty Arena display names");
   }
   return new Set(names);
+}
+
+async function loadGoCanonicalModels(path) {
+  if (!path) return {};
+  const data = JSON.parse(await readFile(resolve(path), "utf8"));
+  if (!data || Array.isArray(data) || typeof data !== "object" || Object.entries(data).some(([key, value]) => typeof key !== "string" || !key || (typeof value !== "string" && value !== null) || value === "")) {
+    throw new Error(`Canonical IDs must be a JSON object of Arena display names to canonical IDs or null: ${path}`);
+  }
+  return data;
 }
 
 function metadata(source) {
@@ -449,8 +460,12 @@ function htmlListingResolver({ slugOverrides, pendingOpenRouterModels, deprecate
 // comparisonKey() must agree, and any disagreement is pending. With no evidence, namespace inference is
 // used. Every slug must pass the live catalog/price check, or the entry is written as OpenRouter-pending
 // without a slug. Registry evidence supplies slugs only: source deprecated flags are never copied, and
-// agent entries are never deprecated.
-function agentListingResolver({ catalog, reuseIndex, slugOverrides, pendingOpenRouterModels }) {
+// agent entries are never deprecated. Canonical IDs come only from the reviewed go-canonical map:
+// a string is attached as the verified stable identity, an explicit null means no known canonical ID
+// was found, and a missing decision fails the run for priced entries. Pending entries never carry one:
+// identity is unverified until they gain a listing. Whether the plan currently serves the model is
+// volatile and judged at runtime by the app filter, never recorded here.
+function agentListingResolver({ catalog, reuseIndex, slugOverrides, pendingOpenRouterModels, goCanonicalModels }) {
   const pendingResult = (provider, note) => ({ provider, openrouterStatus: "pending", listingSource: "pending", note, deprecated: false });
   return (model, name) => {
     const { provider } = organizationMetadata(model);
@@ -478,7 +493,12 @@ function agentListingResolver({ catalog, reuseIndex, slugOverrides, pendingOpenR
     const basis = item ? item.label : "namespace inference";
     const blocker = listingBlocker(slug, catalog);
     if (blocker) return pendingResult(provider, `${basis} gives ${slug}, which fails validation: ${blocker}`);
-    return { provider, openrouterSlug: slug, listingSource, note: basis, deprecated: false };
+    const canonicalDecision = Object.hasOwn(goCanonicalModels, model.name) ? goCanonicalModels[model.name] : undefined;
+    return {
+      provider, openrouterSlug: slug, listingSource, note: basis, deprecated: false,
+      canonicalId: typeof canonicalDecision === "string" ? canonicalDecision : undefined,
+      canonicalSource: canonicalDecision === undefined ? undefined : canonicalDecision === null ? "reviewed absent" : "reviewed mapping",
+    };
   };
 }
 
@@ -606,6 +626,7 @@ async function main() {
   const aliases = await loadAliases(resolve(options.aliases));
   const slugOverrides = await loadAliases(resolve(options.slugOverrides));
   const pendingOpenRouterModels = await loadPendingOpenRouterModels(options.openrouterPending);
+  const goCanonicalModels = agent ? await loadGoCanonicalModels(options.goCanonical) : {};
   for (const name of pendingOpenRouterModels) {
     if (slugOverrides[name]) throw new Error(`${name} cannot be both OpenRouter-pending and have a reviewed slug override`);
   }
@@ -662,7 +683,7 @@ async function main() {
   const catalog = await loadOpenRouterCatalog(options.openrouterJson);
   const reuse = agent ? await loadReuseIndex(options.repo, board.reuseRegistries) : { index: new Map(), notes: [] };
   const resolveListing = agent
-    ? agentListingResolver({ catalog, reuseIndex: reuse.index, slugOverrides, pendingOpenRouterModels })
+    ? agentListingResolver({ catalog, reuseIndex: reuse.index, slugOverrides, pendingOpenRouterModels, goCanonicalModels })
     : htmlListingResolver({ slugOverrides, pendingOpenRouterModels, deprecatedModels });
   const modelUpdate = addModels(scoreUpdate.updated, additions, aliases, resolveListing, costByArenaName);
   let updated = sortModels(modelUpdate.updated);
@@ -688,15 +709,23 @@ async function main() {
   console.log(`Changed scores: ${changes.length}`);
   for (const { name, oldScore, newScore } of changes) console.log(`  ${name}: ${oldScore} -> ${newScore}`);
   console.log(`New models: ${added.length}`);
-  for (const { name, provider, arenaScore, openrouterSlug, openrouterStatus, deprecated, listingSource, note } of added) {
+  for (const { name, provider, arenaScore, openrouterSlug, openrouterStatus, deprecated, listingSource, note, canonicalId, canonicalSource } of added) {
     const listing = listingSource ? ` [${listingSource}${note ? `: ${note}` : ""}]` : "";
-    console.log(`  ${name}: provider=${provider}, arenaScore=${arenaScore}, ${openrouterStatus ? `openrouterStatus=${openrouterStatus}` : `openrouterSlug=${openrouterSlug}`}${deprecated ? ", deprecated=true (explicit list)" : ""}${listing}`);
+    const canonical = canonicalId ? `, canonicalId=${canonicalId}` : !openrouterStatus && canonicalSource ? `, canonicalId=<${canonicalSource}>` : "";
+    console.log(`  ${name}: provider=${provider}, arenaScore=${arenaScore}, ${openrouterStatus ? `openrouterStatus=${openrouterStatus}` : `openrouterSlug=${openrouterSlug}`}${deprecated ? ", deprecated=true (explicit list)" : ""}${canonical}${listing}`);
+  }
+  if (agent) {
+    const missingCanonical = added.filter((entry) => !entry.openrouterStatus && entry.canonicalSource === undefined).map((entry) => entry.arenaName);
+    if (missingCanonical.length) throw new Error(`New priced models lack a reviewed canonical identity decision (${missingCanonical.join(", ")}). Agent: verify each model's canonical ID against models.dev (agreement across providers), the OpenCode Go plan catalog, and the checked-in snapshot, record the canonical ID or null in references/opencode-go-canonical.json, and rerun. Pending entries are exempt until they gain a verified listing.`);
   }
   console.log(`AA-Omniscience lookup needed for new models (${added.length}): ${added.map(({ name }) => name).join(", ") || "none"}`);
   if (agent) {
     const sourceCounts = new Map();
     for (const { listingSource } of added) sourceCounts.set(listingSource, (sourceCounts.get(listingSource) ?? 0) + 1);
     console.log(`New listing sources: ${[...sourceCounts].map(([key, count]) => `${key}=${count}`).join(", ") || "none"}`);
+    const attachedCanonical = added.filter((entry) => entry.canonicalId).length;
+    const absentCanonical = added.filter((entry) => !entry.openrouterStatus && !entry.canonicalId).length;
+    console.log(`Canonical identity: ${attachedCanonical} attached, ${absentCanonical} no known id`);
     const pendingNames = parseRegistryEntries(updated).filter((entry) => entry.pending).map((entry) => entry.name);
     console.log(`OpenRouter-pending entries in resulting registry (${pendingNames.length}): ${pendingNames.join(", ") || "none"}`);
   }
