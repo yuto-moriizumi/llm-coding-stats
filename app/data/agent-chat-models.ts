@@ -24,6 +24,7 @@ export const AGENT_CHAT_MODELS: LLMModelDefinition[] = [
   { name: "gemini-3.8-flash-high", provider: "google", arenaScore: 1156, openrouterSlug: "google/gemini-3.8-flash", canonicalId: "google/gemini-3.8-flash", costPerTask: 0.8591676750000001 },
   { name: "gpt-6.2-sol-max", provider: "openai", arenaScore: 1155, openrouterSlug: "openai/gpt-6.2-sol", canonicalId: "openai/gpt-6.2-sol", costPerTask: 1.0581880000000001, timePerTask: 6.4 },
   { name: "claude-fable-5", provider: "anthropic", arenaScore: 1153, openrouterSlug: "anthropic/claude-fable-5", canonicalId: "anthropic/claude-fable-5", costPerTask: 4.540076 },
+  { name: "deepseek-v4.1-flash-20261214-max", provider: "deepseek", arenaScore: 1144, openrouterSlug: "deepseek/deepseek-v4.1-flash-1214", costPerTask: 0.11, timePerTask: 2.6 },
   { name: "qwen4-max-xhigh", provider: "alibaba", arenaScore: 1138, openrouterSlug: "qwen/qwen4-max", canonicalId: "alibaba/qwen4-max", costPerTask: 1.9083681000000001, timePerTask: 12.1 },
   { name: "gpt-5.6-sol-xhigh", provider: "openai", arenaScore: 1137, openrouterSlug: "openai/gpt-5.6-sol", canonicalId: "openai/gpt-5.6-sol", costPerTask: 2.0073988 },
   { name: "minimax-m4", provider: "minimax", arenaScore: 1132, openrouterSlug: "minimax/minimax-m4", canonicalId: "minimax/MiniMax-M4", costPerTask: 0.6646111000000002, timePerTask: 5.8 },

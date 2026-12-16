@@ -27,6 +27,7 @@ export const AGENT_CODE_MODELS: LLMModelDefinition[] = [
   { name: "kimi-k3.1-pro-max", provider: "moonshot", arenaScore: 1187, openrouterSlug: "moonshotai/kimi-k3.1-pro", canonicalId: "moonshotai/kimi-k3.1-pro", costPerTask: 1.50765053075, timePerTask: 36.4 },
   { name: "gpt-6.1-terra-medium", provider: "openai", arenaScore: 1185, openrouterSlug: "openai/gpt-6.1-terra", canonicalId: "openai/gpt-6.1-terra", costPerTask: 0.18074259999999998, timePerTask: 4.3 },
   { name: "hy4", provider: "tencent", arenaScore: 1181, openrouterSlug: "tencent/hy4", canonicalId: "tencent/hy4", costPerTask: 0.5732961169999999, timePerTask: 31.9 },
+  { name: "deepseek-v4.1-flash-20261214-max", provider: "deepseek", arenaScore: 1160, openrouterSlug: "deepseek/deepseek-v4.1-flash-1214", costPerTask: 0.24, timePerTask: 16.3 },
   { name: "gpt-5.6-sol-xhigh", provider: "openai", arenaScore: 1159, openrouterSlug: "openai/gpt-5.6-sol", canonicalId: "openai/gpt-5.6-sol", costPerTask: 2.0073988, timePerTask: 4.9 },
   { name: "qwen4-max-xhigh", provider: "alibaba", arenaScore: 1157, openrouterSlug: "qwen/qwen4-max", canonicalId: "alibaba/qwen4-max", costPerTask: 1.9083681000000001 },
   { name: "claude-haiku-5.5-high", provider: "anthropic", arenaScore: 1141, openrouterSlug: "anthropic/claude-haiku-5.5", canonicalId: "anthropic/claude-haiku-5-5", costPerTask: 0.135321375, timePerTask: 5.3 },
