@@ -25,6 +25,7 @@
   "Claude Haiku 5.5 (High)": "anthropic/claude-haiku-5.5",
   "beam-1.0-501b-a23b": "reflection/beam-1.0-501b-a23b",
   "DeepSeek-V4.1-Flash-20261017 (Max)": "deepseek/deepseek-v4.1-flash-1017",
+  "DeepSeek-V4.1-Flash-20261214 (Max)": "deepseek/deepseek-v4.1-flash-1214",
   "nvidia-nemotron-3.5-super-vl-120b-a12b-nvfp4": "nvidia/nemotron-3.5-super-vl",
   "claude-opus-5.5-max": "anthropic/claude-opus-5.5",
   "claude-opus-5.5-high": "anthropic/claude-opus-5.5",

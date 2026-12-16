@@ -36,6 +36,7 @@ export const OMNISCIENCE_V11_NET_SCORES: Record<string, number> = {
   "hy4-flash": -25,
   "mistral-large-4": 5.13,
   "deepseek-v4.1-flash-20261017-max": 0.9,
+  "deepseek-v4.1-flash-20261214-max": -1,
   "beam-1.0-501b-a23b": 2.33,
   "nvidia-nemotron-3.5-super-vl-120b-a12b-nvfp4": -2.87,
   "nemotron-3-ultra": 3,
