@@ -22,9 +22,17 @@ const REGISTRIES = {
   chat: "app/data/agent-chat-models.ts",
 } as const;
 
-/** Arena display names that do not normalize 1:1 to a registry name. */
+/**
+ * Arena display names that do not normalize 1:1 to a registry name.
+ * Add an entry only on identity evidence (e.g. the registry entry's
+ * canonicalId denotes the same release the page now displays) — never
+ * to force a merely similar name to match.
+ */
 const ALIASES: Record<string, string> = {
   "Claude Fable 5 (High)": "claude-fable-5",
+  // Page now displays "Muse Ember 1.0 (Max)"; the registry entry
+  // muse-ember-max carries canonicalId meta/muse-ember-1.0 (same release).
+  "Muse Ember 1.0 (Max)": "muse-ember-max",
   "Solar Pro 4": "solar-pro4",
 };
 

@@ -5,9 +5,10 @@ import { basename, dirname, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import { randomUUID } from "node:crypto";
 
-// Agent boards read Arena's CC-BY-4.0 Hugging Face mirror (lmarena-ai/leaderboard-dataset) because
-// arena.ai blocks automated access and its terms forbid scraping. The arena.ai URLs below are
-// reference links only; never fetch them. Code and Chat leaderboards were retired in #160.
+// Agent boards read Arena's CC-BY-4.0 Hugging Face mirror (lmarena-ai/leaderboard-dataset) for
+// scores and costs. Time per task (P50) is read from the arena.ai board pages into
+// scripts/agent-time-p50.json (see SKILL.md "Time per task"); the URLs below are reference
+// links for the boards. Code and Chat leaderboards were retired in #160.
 const LEADERBOARDS = {
   "agent-code": {
     url: "https://arena.ai/leaderboard/agent/code",
