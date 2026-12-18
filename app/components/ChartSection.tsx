@@ -1,8 +1,9 @@
 "use client";
 
 import { useState, useCallback } from "react";
-import ParetoChart, { type ChartMode } from "./ParetoChart";
+import ParetoChart from "./ParetoChart";
 import type { LLMModel } from "../data/llm-definitions";
+import { readChartFilters, updateChartUrl, useChartSearchParams } from "./chart-url-state";
 
 interface ChartSectionProps {
   models: LLMModel[];
@@ -14,7 +15,7 @@ export default function ChartSection({
   openCodeGoCanonicalIds,
 }: ChartSectionProps) {
   const [selectedModel, setSelectedModel] = useState<LLMModel | null>(null);
-  const [activeMode, setActiveMode] = useState<ChartMode>("cost");
+  const { mode: activeMode } = readChartFilters(useChartSearchParams());
   const handleSelectModel = useCallback((model: LLMModel) => {
     setSelectedModel((prev) =>
       prev?.name === model.name ? null : model,
@@ -41,7 +42,7 @@ export default function ChartSection({
               <button
                 key={option.value}
                 type="button"
-                onClick={() => setActiveMode(option.value)}
+                onClick={() => updateChartUrl("mode", option.value === "cost" ? [] : [option.value])}
                 aria-pressed={active}
                 aria-label={`X-axis metric: ${option.label}`}
                 className={`rounded px-2 py-0.5 text-xs transition-colors ${
