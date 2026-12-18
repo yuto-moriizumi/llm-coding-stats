@@ -18,9 +18,13 @@ import {
   type LLMModel,
   type Provider,
 } from "../data/llm-definitions";
-
-const OMNISCIENCE_SLIDER_MIN = -15;
-const OMNISCIENCE_SLIDER_MAX = 65;
+import {
+  OMNISCIENCE_SLIDER_MIN,
+  OMNISCIENCE_SLIDER_MAX,
+  readChartFilters,
+  updateChartUrl,
+  useChartSearchParams,
+} from "./chart-url-state";
 
 // ── Props ────────────────────────────────────────────────────
 /**
@@ -287,11 +291,8 @@ export default function ParetoChart({
   const chartWrapperRef = useRef<HTMLDivElement>(null);
   const [containerSize, setContainerSize] = useState({ width: 0, height: 0 });
   const [hoveredModel, setHoveredModel] = useState<LLMModel | null>(null);
-  const [selectedProviders, setSelectedProviders] = useState<Set<Provider>>(
-    new Set(),
-  );
-  const [openCodeGoOnly, setOpenCodeGoOnly] = useState<boolean>(false);
-  const [minOmniscience, setMinOmniscience] = useState<number | null>(null);
+  const { selectedProviders, openCodeGoOnly, minOmniscience } =
+    readChartFilters(useChartSearchParams());
 
   // ── Zoom state ──
   const [zoomDomain, setZoomDomain] = useState<{
@@ -713,17 +714,11 @@ export default function ParetoChart({
   }, [models]);
 
   const toggleProvider = (provider: Provider) => {
-    setSelectedProviders((prev) => {
-      // An empty set means "all providers", so start from all providers when
-      // the user first clicks a chip. This keeps multi-select intuitive.
-      const next = new Set(prev.size === 0 ? providers : prev);
-      if (next.has(provider)) {
-        next.delete(provider);
-      } else {
-        next.add(provider);
-      }
-      return next;
-    });
+    // An empty set means "all providers", so start from all providers.
+    const next = new Set(selectedProviders.size === 0 ? providers : selectedProviders);
+    if (next.has(provider)) next.delete(provider);
+    else next.add(provider);
+    updateChartUrl("provider", [...next].sort());
   };
 
   // Custom shape renderer for scatter
@@ -788,7 +783,7 @@ export default function ParetoChart({
         })}
         {selectedProviders.size !== providers.length && (
           <button
-            onClick={() => setSelectedProviders(new Set())}
+            onClick={() => updateChartUrl("provider", [])}
             className="rounded-md border border-white/10 px-2 py-1 text-sm text-gray-400 transition-colors hover:text-gray-200"
           >
             Show all
@@ -801,7 +796,7 @@ export default function ParetoChart({
         <span className="text-sm font-medium text-gray-400">Plan:</span>
         <button
           type="button"
-          onClick={() => setOpenCodeGoOnly((v) => !v)}
+          onClick={() => updateChartUrl("plan", openCodeGoOnly ? [] : ["opencode-go"])}
           aria-pressed={openCodeGoOnly}
           aria-label="Only show models included in the OpenCode Go plan"
           className={`flex items-center gap-1.5 rounded-md border px-2 py-1 text-sm transition-colors ${
@@ -832,7 +827,7 @@ export default function ParetoChart({
           max={OMNISCIENCE_SLIDER_MAX}
           step={1}
           value={minOmniscience ?? OMNISCIENCE_SLIDER_MIN}
-          onChange={(e) => setMinOmniscience(Number(e.target.value))}
+          onChange={(e) => updateChartUrl("omniscience", [e.target.value], true)}
           aria-label="Minimum AA-Omniscience v1.1 net score"
           className="min-w-[12rem] flex-1 accent-blue-500"
         />
@@ -842,7 +837,7 @@ export default function ParetoChart({
         {minOmniscience != null && (
           <button
             type="button"
-            onClick={() => setMinOmniscience(null)}
+            onClick={() => updateChartUrl("omniscience", [])}
             className="rounded-md border border-white/10 px-2 py-1 text-sm text-gray-400 transition-colors hover:text-gray-200"
           >
             Reset
