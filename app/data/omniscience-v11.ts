@@ -7,6 +7,13 @@
 export const OMNISCIENCE_V11_SNAPSHOT_DATE = "2026-12-07";
 
 export const OMNISCIENCE_V11_NET_SCORES: Record<string, number> = {
+  // Rounded chart labels, verified 2026-12-22.
+  "gemini-helium-xhigh": 48,
+  "gpt-6.3-astra-medium": 41,
+  // User-supplied; AA's chart does not identify the effort level.
+  "kimi-k3.2-flash-max": 16,
+  "mistral-5-flash-max": 8,
+  "mistral-5-nano-max": 6,
   "claude-fable-5.2-max": 66.77,
   "claude-fable-5.1-max": 46,
   "gemini-4-neon-xhigh": 54.77,

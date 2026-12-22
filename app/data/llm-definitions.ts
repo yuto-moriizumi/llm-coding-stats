@@ -11,12 +11,8 @@ interface LLMModelFields {
   omniscienceScore?: number;
 }
 
-type OpenRouterListing =
-  | { openrouterSlug: string; openrouterStatus?: never }
-  | { openrouterSlug?: never; openrouterStatus: "pending" };
-
-export type LLMModel = LLMModelFields & OpenRouterListing;
-export type LLMModelDefinition = LLMModelFields & OpenRouterListing;
+export type LLMModel = LLMModelFields;
+export type LLMModelDefinition = LLMModelFields;
 
 export type Provider =
   | "anthropic"

@@ -33,13 +33,11 @@ Fetch and update leaderboard scores and costs with the bundled deterministic scr
 2. Review the output. Treat these as blockers before writing:
    - fewer than 20 category rows, or an incomplete payload;
    - any row without a finite `index_score`, or rows that disagree on `leaderboard_publish_date`;
-   - an incorrect organization-to-provider mapping or an incorrect OpenRouter slug inference;
+   - an incorrect organization-to-provider mapping;
    - unexpected aliases, or several source names mapping to one target;
    - a large score movement that looks inconsistent with the leaderboard;
-   - any chart visibility finding for a listed model;
-   - a new priced model without a reviewed canonical identity decision (the updater fails; record the ID or null and rerun);
    - an incomplete Time per task extraction (extracted rows do not equal the expanded ranking count, a time cell does not parse as minutes/seconds/N/A, or a display name repeats within one board section).
-   Enter the repair loop below and retry. Do not end the task or ask the user at this point.
+   Resolve the findings and retry. Do not end the task or ask the user at this point.
 3. Apply the update only after the dry run is credible:
 
    ```bash
@@ -47,10 +45,10 @@ Fetch and update leaderboard scores and costs with the bundled deterministic scr
    node <skill-dir>/scripts/update-arena-code-data.mjs --repo <repo-root> --leaderboard agent-chat --write
    ```
 
-4. Inspect the diff. Existing entries should change only in `arenaScore` and `costPerTask` (plus evidence-backed slug or `canonicalId` corrections or pending transitions; `timePerTask` changes land in step 6). New entries need verified metadata. Pending entries must have no slug. The list stays sorted by score, descending.
+4. Inspect the diff. Existing entries should change only in `arenaScore` and `costPerTask` (plus evidence-backed `canonicalId` corrections; `timePerTask` changes land in step 6). New entries need verified metadata. The list stays sorted by score, descending.
 5. If the script prints `AA-Omniscience lookup needed for new models: ...` with one or more names, complete the AA-Omniscience step below for those models.
 6. Refresh Time per task for **both** boards (see "Time per task" below): extract each board's ranking from its arena.ai page, regenerate `scripts/agent-time-p50.json`, and apply it with `npx tsx scripts/backfill-agent-time.ts`. Review the backfill report (matched, written, unmatched page rows, registry entries with no row) and resolve display-name aliases on evidence before continuing. A time-only refresh (no score update requested) runs this step alone.
-7. Rerun the dry run against live OpenRouter data after writing. Resolve any new findings through the repair loop.
+7. Rerun the dry run after writing and resolve any new findings.
 8. Run the repository checks:
 
    ```bash
@@ -58,39 +56,11 @@ Fetch and update leaderboard scores and costs with the bundled deterministic scr
    npm run lint
    ```
 
-9. Report for each board: the publish date, parsed row count, matched count, changed count, added models with verified mappings, unmatched repository models, pending entries, visibility results, canonical identity decisions (attached, no known id, or still missing), the Omniscience lookups, and the time coverage (extraction date, page rows, matched, `timePerTask` written, N/A count, unmatched page rows, registry entries with no leaderboard row). Distinguish catalog validation from browser verification.
-
-## OpenRouter validation and repair loop
-
-The app uses each model's `openrouterSlug` to fetch OpenRouter data. An explicit `openrouterStatus: "pending"` means the model is active on Arena but has no verified OpenRouter listing yet. It is separate from `deprecated`, which marks a retired model.
-
-Every dry run and write validates **all listed, nondeprecated entries in the resulting registry**, including unchanged and unmatched ones. IDs must exist in the live catalog, and prompt and completion prices must be finite, non-negative, and leave at least one positive price after the app's per-million conversion and cent rounding. Pending entries must omit `openrouterSlug`; the updater skips their OpenRouter checks and reports their count. A validation failure stops that invocation from writing. It is a repair queue for the agent, not a reason to stop. Keep the gate enabled while resolving findings.
-
-For each finding:
-
-1. Fetch the live OpenRouter `/api/v1/models` catalog. Check the reviewed overrides in `references/openrouter-slugs.json` first. Normalize punctuation or strip dates and reasoning suffixes for **candidate discovery only**, never as proof of identity.
-2. Inspect the candidate's OpenRouter page and metadata, the Arena model's source, and official provider documentation as needed. Confirm it is the same underlying model and version. A reasoning-effort or harness label can legitimately map to a base API ID. A dated release needs evidence that the undated ID serves that release. Never substitute a different generation, a smaller model, a batch variant, or a "latest" alias just because it has a price.
-3. Once identity is established, repair the entry's `openrouterSlug` directly. Record exceptional mappings in `references/openrouter-slugs.json` (Arena display name → exact OpenRouter ID). Preserve the Arena name, provider, deprecation flag, and other metadata. Include the supporting URLs and reasoning in the completion report.
-4. Rerun the dry run after each repair batch. Keep going through the remaining findings, including pre-existing ones. On transient API errors, retry up to two times with short backoff, then check the official model page for diagnosis.
-5. For a newly ranked model whose identity is established but which has no verified, priced OpenRouter listing after the catalog, candidate pages, and official sources are checked, add its Arena display name to `references/openrouter-pending.json`. The updater then adds it as `openrouterStatus: "pending"` without a slug. Never use this for a broken slug, an unverified identity, or merely inconvenient pricing. When a priced listing becomes verifiable, add or confirm the slug override and remove the name from the pending list.
-6. When every listed entry passes validation, apply the update, rerun live validation, and run the checks. If a new failure appears, return to step 1.
-
-Escalate only after the catalog, candidate pages, and relevant official sources have been checked and no verified priced mapping can be established. Escalation covers conflicting sources or an API that stays unavailable after bounded retries. Report the exact unresolved models, candidates and evidence examined, repairs already made, and the remaining decision. Never fabricate prices, delete models, mark them deprecated, disable validation, or change application pricing or UI behaviour just to pass the gate. Those require a separate user decision.
+9. Report for each board: the publish date, parsed row count, matched count, changed count, added models with verified mappings, unmatched repository models, canonical identity decisions (attached, no known id, or still missing), the Omniscience lookups, and the time coverage (extraction date, page rows, matched, `timePerTask` written, N/A count, unmatched page rows, registry entries with no leaderboard row).
 
 ## Canonical identity (canonicalId)
 
-`canonicalId` is the models.dev canonical model id: the stable identity of a model across providers and plans. It is independent of whether any plan currently serves the model. The app's OpenCode Go filter matches registry entries by this id against the live plan catalog, so an entry without one is always hidden when the filter is on. New updater entries never carry one, so every refresh must resolve it. The type stays optional on purpose: pending entries (unverified identity) and models with no known canonical ID must omit it. Fabricating an id is worse than omitting it. Whether the plan currently serves the model is volatile, judged at runtime by the filter, and never recorded.
-
-For each new non-pending model:
-
-1. Check models.dev across providers (agreement on one canonical id is evidence), then the live plan catalog (`https://opencode.ai/inference/go/v1/models`, `type: "chat"` entries), then the checked-in snapshot `app/data/opencode-go-models.ts`.
-2. Confirm it is the same underlying model and version, with the same identity rules as OpenRouter slugs. Provider prefixes differ between sources (`qwen` vs `alibaba`, `z-ai` vs `zhipuai`, `x-ai` vs `xai`), so never equate ids by string similarity. A dated release or an effort/harness label needs evidence that the id denotes that release.
-3. Once identity is established, record the Arena display name → canonical ID in `references/opencode-go-canonical.json`. The updater attaches it to the new entry automatically.
-4. When no source tracks a canonical ID for the model, record the Arena display name with an explicit `null`. The updater writes the entry without `canonicalId` and reports it as having no known id.
-5. Pending entries never carry `canonicalId`. Revisit them when they gain a verified listing.
-6. Existing entries keep their `canonicalId` through refreshes. Backfill a missing one on evidence using the same procedure.
-
-The updater fails a run when a new priced entry has no reviewed decision (neither an ID nor an explicit `null`). Record the decision and rerun; this is the repair queue, not a reason to stop. Never skip the file, attach an unverified id, or change the filter behaviour to pass.
+`canonicalId` identifies the model across providers and plans. Existing IDs are preserved; new entries use reviewed decisions in `references/opencode-go-canonical.json`. A string attaches an ID and `null` records no known ID. New entries require a reviewed decision: a verified ID or explicit `null`. Missing decisions stop the update before writing. Do not guess an ID: check models.dev, the OpenCode Go plan catalog, the checked-in snapshot, and provider sources for the exact model and version. Backfill existing entries only with evidence.
 
 ## Time per task (timePerTask)
 
@@ -108,7 +78,7 @@ Procedure for each board (`agent/code`, then `agent/chat`):
 Review the backfill report for each board (`entries matched`, `timePerTask written`, unmatched page rows, registry entries with no leaderboard row) and check the arithmetic: matched + unmatched page rows = page rows; written = numeric matched rows.
 
 - **Unmatched page row with no registry entry yet** (e.g. `GPT-6.3 Astra (Medium)` on 2026-12-17): keep the row in the snapshot, report it, and leave entry creation to the score refresh. Never invent a registry entry during the time step.
-- **Unmatched page row caused by display-name drift** for an existing entry: establish identity on evidence (same release per the entry's `canonicalId`, score, and page/model pages — the same rules as slug identity), then add the display name → registry name mapping to `ALIASES` in `scripts/backfill-agent-time.ts` and rerun. (Example, 2026-12-17: page `Muse Ember 1.0 (Max)` → `muse-ember-max`, whose `canonicalId` is `meta/muse-ember-1.0`.) Never alias a merely similar name.
+- **Unmatched page row caused by display-name drift** for an existing entry: establish identity on evidence (same release per the entry's `canonicalId`, score, and page/model pages — the same exact-identity rules), then add the display name → registry name mapping to `ALIASES` in `scripts/backfill-agent-time.ts` and rerun. (Example, 2026-12-17: page `Muse Ember 1.0 (Max)` → `muse-ember-max`, whose `canonicalId` is `meta/muse-ember-1.0`.) Never alias a merely similar name.
 - **Registry entry with no leaderboard row**: a model that left the board. It stays in the registry (see Agent board rules) and loses `timePerTask` by design. List it in the report.
 
 Spot-check after applying: `grep -c timePerTask` on each registry, and confirm at least one freshly extracted value per board landed on the right registry entry (a model whose previous snapshot value was `null` is the strongest check).
@@ -136,18 +106,17 @@ Do not change existing AA values during a normal refresh. If an existing value l
 - Field mapping: `model_name` → repository name (slug derivation plus the alias map). `organization` → provider through `ORGANIZATION_METADATA`, which includes lowercase Hugging Face IDs (`zai` → `zhipu`; unknown → `other`). `index_score` → `arenaScore` (rounded; duplicate names keep the highest score). `leaderboard_publish_date` → snapshot date (all category rows must share one date). `cost_per_task_p50` (config `agent`, split `latest`, category `overall`) → `costPerTask` (USD per task, omitted when null). Existing `canonicalId` values are preserved. Separately, the arena.ai board page's Time per task (P50) column, keyed by Arena display name in `scripts/agent-time-p50.json`, → `timePerTask` (minutes, omitted when null/N/A) via `scripts/backfill-agent-time.ts` (see "Time per task" above).
 - Gates: at least 20 category rows after deduplication; the payload must be complete (rows present equal `num_rows_total`); every row needs a finite `index_score`.
 - Bootstrap: when the registry is missing or has no parseable entries, `--write` generates it, including the snapshot comment and the snapshot-date export. Agent boards can bootstrap. A missing registry for another board stays an error.
-- Listing for new entries: the reviewed `references/openrouter-pending.json` is authoritative and keeps a name pending even when other evidence has a slug. Otherwise reviewed `references/openrouter-slugs.json` entries and registry matches (matched by `comparisonKey()`) must agree; disagreement becomes pending. With no evidence, namespace inference supplies a candidate slug. Registry matches supply slugs only. A source `deprecated` flag is never copied. Every slug must pass the live catalog and price gate. A failing slug is never written. The entry is written as `openrouterStatus: "pending"` and reported. Canonical IDs come only from the reviewed `references/opencode-go-canonical.json` (see "Canonical identity" above); a missing decision for a priced entry fails the run.
-- Refresh: scores and the snapshot comment and date update in place. Existing listings are not re-resolved automatically. A pending entry stays pending until repaired on evidence. Models that leave a board are kept and reported as unmatched. The final visibility gate still blocks an existing listed entry that no longer validates. In the same invocation, `timePerTask` is regenerated from the freshly extracted snapshot (workflow step 6); a model that left the board loses `timePerTask` when its board section no longer lists it.
+- New entries use the provider inferred from the organization and an optional reviewed canonical ID; missing decisions stop the update before writing.
+- Refresh: scores, costs, and snapshot date update in place. Models that leave a board are kept and reported as unmatched. Time values are updated separately as described above.
 - Agent entries are never deprecated. Never infer `deprecated: true` for a new model.
-- Offline input: `--hf-json <path>` takes a saved datasets-server filter response that includes every page. Pair it with `--openrouter-json <path>` (a saved `/api/v1/models` response) for offline tests. Offline results are not evidence of current availability. Run live validation before shipping.
+- Offline input: `--hf-json <path>` takes a saved datasets-server filter response that includes every page. Offline runs skip cost retrieval.
 
 ## Safety rules
 
 - Keep dry run as the default. Use `--write` only when the user has requested data changes.
 - Round Arena's ratings to the nearest integer. Keep duplicate names at their highest rating.
-- Infer providers only from Arena's organization field. Namespace rules produce candidate slugs only.
+- Infer providers only from Arena's organization field.
 - Stop without writing if the target registry cannot be parsed or the feed lacks credible data.
-- Never write a guessed slug. Use `openrouterStatus: "pending"` for active models without a verified listing.
 - Never copy `timePerTask` values between boards, carry over a previous snapshot value for a row not extracted this run, or hand-edit `timePerTask` in a registry. If extraction fails, report the time snapshot as stale (with its date) instead of presenting it as refreshed.
 
 ## Resources
@@ -155,8 +124,6 @@ Do not change existing AA values during a normal refresh. If an existing value l
 - `scripts/update-arena-code-data.mjs`: fetch, parse, compare, and update agent boards atomically (Node.js 18 or newer). Accepts `--hf-json` for offline input.
 - `scripts/update-arena-code-data.test.mjs`: offline regression tests. Run with `node --test <skill-dir>/scripts/update-arena-code-data.test.mjs` after changing the updater. Never set `ARENA_UPDATER_HF_FILTER_URL` for a real refresh.
 - `references/model-aliases.json`: explicit Arena-name-to-repository-name mappings.
-- `references/openrouter-slugs.json`: reviewed Arena-name-to-OpenRouter-ID exceptions.
-- `references/openrouter-pending.json`: reviewed Arena display names awaiting a verified OpenRouter listing.
 - `references/opencode-go-canonical.json`: reviewed Arena-name-to-canonical-ID decisions (`null` = no known canonical ID).
 - `app/data/omniscience-v11.ts` (repository, not the skill): AA-Omniscience v1.1 net scores, updated under the AA-Omniscience step above.
 - `scripts/agent-time-p50.json` (repository, not the skill): Time per task (P50, minutes) snapshots per board, regenerated under "Time per task" above; `null` = leaderboard N/A.

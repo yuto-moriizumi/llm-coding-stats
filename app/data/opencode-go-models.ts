@@ -2,9 +2,8 @@
  * OpenCode Go subscription catalog — canonical model ids.
  *
  * Model identity comes from models.dev's `canonical_model_id` (the same value
- * the Go public list endpoint reports as `canonical_id`), **not** from
- * OpenRouter slugs. This keeps plan membership independent of any OpenRouter
- * listing and lets the filter match registry entries by `LLMModel.canonicalId`.
+ * the Go public list endpoint reports as `canonical_id`). The filter matches
+ * registry entries by `LLMModel.canonicalId`.
  *
  * Snapshot: 2026-12-05, taken from the public model list endpoint
  * `https://opencode.ai/inference/go/v1/models` (entries with `type: "chat"`
