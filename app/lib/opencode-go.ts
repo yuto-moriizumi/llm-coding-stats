@@ -105,7 +105,6 @@ async function fetchOfficialCanonicalIds(): Promise<string[] | null> {
 
 // models.dev のレスポンスは Next.js のデータキャッシュ上限 (2MB) を超えるため、
 // `next.revalidate` は使わず、モジュールレベルで canonical id を10分キャッシュする。
-// (app/lib/openrouter.ts の throughput キャッシュと同じ方式。)
 let cachedModelsDevIds: string[] | null = null;
 let cachedModelsDevAt = 0;
 const CACHE_TTL_MS = 600_000; // 10分

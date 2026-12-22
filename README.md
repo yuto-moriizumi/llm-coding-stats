@@ -22,7 +22,6 @@ npm run dev
 npm run build
 npm run lint
 npm run typecheck
-npx tsx scripts/backfill-canonical-ids.ts
 npx tsx scripts/backfill-agent-cost.ts
 npx tsx scripts/backfill-agent-time.ts
 ```
