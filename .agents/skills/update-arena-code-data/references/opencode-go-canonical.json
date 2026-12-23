@@ -7,5 +7,7 @@
   "Mistral 5 Nano (max)": "mistral/mistral-5-nano",
   "Hy4 Flash": "tencent/hy4-flash",
   "Muse Ember 1.1 (Max)": "meta/muse-ember-1.1",
+  "Kimi K3.2 Flash (Max)": "moonshotai/kimi-k3.2-flash",
+  "Spark-X2.6": null,
   "Qwen4-35B-A3B": "alibaba/qwen4-35b-a3b"
 }
