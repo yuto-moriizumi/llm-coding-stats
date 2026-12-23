@@ -3,7 +3,7 @@ interface LLMModelFields {
   provider: Provider;
   arenaScore: number;
   // models.dev canonical id: the stable identity of the model across providers and plans.
-  // Absent = no verified canonical match (pending identity, or no known canonical ID).
+  // Absent when no verified canonical identity is known.
   // Whether a plan currently serves the model is judged at runtime, never recorded here.
   canonicalId?: string;
   costPerTask?: number;

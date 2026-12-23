@@ -60,7 +60,7 @@ Fetch and update leaderboard scores and costs with the bundled deterministic scr
 
 ## Canonical identity (canonicalId)
 
-`canonicalId` identifies the model across providers and plans. Existing IDs are preserved; new entries use reviewed decisions in `references/opencode-go-canonical.json`. A string attaches an ID and `null` records no known ID. New entries require a reviewed decision: a verified ID or explicit `null`. Missing decisions stop the update before writing. Do not guess an ID: check models.dev, the OpenCode Go plan catalog, the checked-in snapshot, and provider sources for the exact model and version. Backfill existing entries only with evidence.
+`canonicalId` identifies the model across providers and plans. Existing IDs are preserved; every new entry requires a verified non-empty ID in `references/opencode-go-canonical.json`. Missing or null decisions stop the update before writing. Do not guess an ID: check models.dev, the OpenCode Go plan catalog, the checked-in snapshot, and provider sources for the exact model and version. Backfill existing entries only with evidence. The existing Spark-X2.6 entry is an exception until its identity is verified.
 
 ## Time per task (timePerTask)
 
@@ -106,7 +106,7 @@ Do not change existing AA values during a normal refresh. If an existing value l
 - Field mapping: `model_name` → repository name (slug derivation plus the alias map). `organization` → provider through `ORGANIZATION_METADATA`, which includes lowercase Hugging Face IDs (`zai` → `zhipu`; unknown → `other`). `index_score` → `arenaScore` (rounded; duplicate names keep the highest score). `leaderboard_publish_date` → snapshot date (all category rows must share one date). `cost_per_task_p50` (config `agent`, split `latest`, category `overall`) → `costPerTask` (USD per task, omitted when null). Existing `canonicalId` values are preserved. Separately, the arena.ai board page's Time per task (P50) column, keyed by Arena display name in `scripts/agent-time-p50.json`, → `timePerTask` (minutes, omitted when null/N/A) via `scripts/backfill-agent-time.ts` (see "Time per task" above).
 - Gates: at least 20 category rows after deduplication; the payload must be complete (rows present equal `num_rows_total`); every row needs a finite `index_score`.
 - Bootstrap: when the registry is missing or has no parseable entries, `--write` generates it, including the snapshot comment and the snapshot-date export. Agent boards can bootstrap. A missing registry for another board stays an error.
-- New entries use the provider inferred from the organization and an optional reviewed canonical ID; missing decisions stop the update before writing.
+- New entries use the provider inferred from the organization and a verified non-empty canonical ID; missing or null decisions stop the update before writing.
 - Refresh: scores, costs, and snapshot date update in place. Models that leave a board are kept and reported as unmatched. Time values are updated separately as described above.
 - Agent entries are never deprecated. Never infer `deprecated: true` for a new model.
 - Offline input: `--hf-json <path>` takes a saved datasets-server filter response that includes every page. Offline runs skip cost retrieval.

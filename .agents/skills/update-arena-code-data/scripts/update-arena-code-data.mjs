@@ -54,7 +54,7 @@ Options:
   --hf-json <path>    Read a saved Hugging Face datasets-server filter response instead of fetching (agent-code/agent-chat only)
   --target <path>     Registry file (default: the selected leaderboard's registry)
   --aliases <path>    JSON alias map
-  --go-canonical <path>  Reviewed Arena-name-to-canonical-ID map (null = no known canonical ID)
+  --go-canonical <path>  Reviewed Arena-name-to-canonical-ID map (new models require a verified ID)
   --write             Apply changes; otherwise perform a dry run
   --help              Show this help`;
 }
@@ -347,8 +347,8 @@ function agentListingResolver(goCanonicalModels) {
     const decision = goCanonicalModels[model.name];
     return {
       provider: organizationMetadata(model).provider,
-      canonicalId: typeof decision === "string" ? decision : undefined,
-      canonicalSource: decision === undefined ? undefined : decision === null ? "reviewed absent" : "reviewed mapping",
+      canonicalId: typeof decision === "string" && decision.trim() ? decision : undefined,
+      canonicalSource: typeof decision === "string" && decision.trim() ? "reviewed mapping" : undefined,
     };
   };
 }
@@ -535,7 +535,7 @@ async function main() {
     console.log(`  ${name}: provider=${provider}, arenaScore=${arenaScore}${canonical}`);
   }
   const missingCanonical = added.filter((entry) => entry.canonicalSource === undefined).map((entry) => entry.arenaName);
-  if (missingCanonical.length) throw new Error(`New models lack a reviewed canonical identity decision (${missingCanonical.join(", ")}). Record a verified canonical ID or explicit null and rerun.`);
+  if (missingCanonical.length) throw new Error(`New models lack a reviewed canonical identity decision (${missingCanonical.join(", ")}). Record a verified non-empty canonical ID and rerun.`);
   console.log(`AA-Omniscience lookup needed for new models (${added.length}): ${added.map(({ name }) => name).join(", ") || "none"}`);
   if (agent) {
     const attached = added.filter((entry) => entry.canonicalId).length;
