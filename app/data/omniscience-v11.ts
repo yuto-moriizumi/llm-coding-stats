@@ -7,6 +7,9 @@
 export const OMNISCIENCE_V11_SNAPSHOT_DATE = "2026-12-07";
 
 export const OMNISCIENCE_V11_NET_SCORES: Record<string, number> = {
+  // AA API net scores, verified 2026-12-24.
+  "claude-opus-5.6-high": 66.2333333333333,
+  "claude-sonnet-5.6-max": 61.7666666666667,
   // Rounded chart labels, verified 2026-12-22.
   "gemini-helium-xhigh": 48,
   "gpt-6.3-astra-medium": 41,
