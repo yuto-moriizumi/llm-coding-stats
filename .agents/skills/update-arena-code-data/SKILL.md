@@ -35,7 +35,6 @@ Fetch and update leaderboard scores and costs with the bundled deterministic scr
    - any row without a finite `index_score`, or rows that disagree on `leaderboard_publish_date`;
    - an incorrect organization-to-provider mapping;
    - unexpected aliases, or several source names mapping to one target;
-   - a large score movement that looks inconsistent with the leaderboard;
    - an incomplete Time per task extraction (extracted rows do not equal the expanded ranking count, a time cell does not parse as minutes/seconds/N/A, or a display name repeats within one board section).
    Resolve the findings and retry. Do not end the task or ask the user at this point.
 3. Apply the update only after the dry run is credible:
