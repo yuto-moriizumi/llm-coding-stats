@@ -1,5 +1,5 @@
 {
-  "_comment": "Time per task (P50) in minutes, extracted 2026-12-29 from the expanded Arena Agent Code and Chat Model Ranking lists, both dated Dec 29, 2026. N/A is null; seconds are converted to minutes and rounded to four decimal places. Apply with npx tsx scripts/backfill-agent-time.ts.",
+  "_comment": "Time per task (P50) in minutes, extracted 2027-01-02 from the expanded Arena Agent Code and Chat Model Ranking lists, both dated Dec 29, 2026. N/A is null; seconds are converted to minutes and rounded to four decimal places. Apply with npx tsx scripts/backfill-agent-time.ts.",
   "code": {
     "Claude Fable 5.2 (Max)": 47.3,
     "Claude Opus 5.6 (High)": 9.3,
